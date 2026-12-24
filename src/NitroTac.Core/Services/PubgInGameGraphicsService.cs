@@ -734,11 +734,19 @@ public sealed class PubgInGameGraphicsService
 
     private bool ResetSavePermissions(string savePath)
     {
-        // After adb push/mv Active.sav is owned by shell; PUBG runs as a separate app uid, so it
-        // must stay world-writable like the other SaveGames files or the game cannot save.
-        Adb($"-s {_serial} shell chmod 666 \"{savePath}\"", 5000);
-        var mode = Adb($"-s {_serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
-        return mode == "666";
+        // After adb push/mv Active.sav is owned by shell; PUBG runs as a separate app uid.
+        // Prefer app-private permissions (600) via run-as so the file is not world-writable.
+        // Fall back to chmod 600 directly if run-as is blocked.
+        var runAs = Adb($"-s {_serial} shell run-as {Package} chmod 600 \"{savePath}\"", 5000);
+        if (runAs.Succeeded)
+        {
+            var mode = Adb($"-s {_serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
+            if (mode == "600") return true;
+        }
+
+        var direct = Adb($"-s {_serial} shell chmod 600 \"{savePath}\"", 5000);
+        var mode2 = Adb($"-s {_serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
+        return mode2 == "600";
     }
 
     private bool IsInsideBackupDir(string? path)

@@ -479,6 +479,120 @@ public sealed class BoostLabService
         }
     }
 
+    public sealed record FrameStabilitySnapshot(double AvgFrameMs, double P1LowFps, double P01LowFps, bool Stable, int SampleCount);
+
+    public sealed record DynamicFpsRecommendation(int RecommendedCap, int CurrentCap, bool ShouldLower, string Reason);
+
+    private static readonly Queue<double> _frameTimeQueue = new();
+    private static readonly object _frameTimeLock = new();
+
+    public static void RecordFrameTime(double frameTimeMs)
+    {
+        lock (_frameTimeLock)
+        {
+            _frameTimeQueue.Enqueue(frameTimeMs);
+            if (_frameTimeQueue.Count > 600) _frameTimeQueue.Dequeue();
+        }
+    }
+
+    public static FrameStabilitySnapshot AnalyzeFrameStability()
+    {
+        lock (_frameTimeLock)
+        {
+            if (_frameTimeQueue.Count == 0) return new FrameStabilitySnapshot(0, 0, 0, false, 0);
+            var samples = _frameTimeQueue.ToArray();
+            var avg = samples.Average();
+            var sorted = samples.OrderBy(x => x).ToArray();
+            var p1Idx = Math.Clamp((int)Math.Ceiling(samples.Length * 0.01) - 1, 0, samples.Length - 1);
+            var p01Idx = Math.Clamp((int)Math.Ceiling(samples.Length * 0.001) - 1, 0, samples.Length - 1);
+            var p1LowFps = 1000.0 / sorted[p1Idx];
+            var p01LowFps = 1000.0 / sorted[p01Idx];
+            var stable = avg < 16.67 && p1LowFps > 45;
+            return new FrameStabilitySnapshot(avg, p1LowFps, p01LowFps, stable, samples.Length);
+        }
+    }
+
+    public static DynamicFpsRecommendation RecommendDynamicFpsCap(int currentCap, double cpuLoadPercent, double gpuLoadPercent, double avgFrameMs)
+    {
+        var load = Math.Max(cpuLoadPercent, gpuLoadPercent);
+        var recommended = currentCap;
+        var shouldLower = false;
+        var reason = "Within target range";
+
+        if (load > 85 || avgFrameMs > 20.0)
+        {
+            recommended = currentCap <= 60 ? 30 : (currentCap <= 90 ? 60 : 90);
+            shouldLower = true;
+            reason = $"High system load ({load:F0}%) or frame time {avgFrameMs:F1}ms — lowering cap to reduce stutter.";
+        }
+        else if (load < 50 && avgFrameMs < 8.0 && currentCap < 120)
+        {
+            recommended = Math.Min(120, currentCap + 30);
+            reason = "Low load — headroom available for higher cap.";
+        }
+
+        return new DynamicFpsRecommendation(recommended, currentCap, shouldLower, reason);
+    }
+
+    public static int LockProcessPriority(Process proc, ProcessPriorityClass desired)
+    {
+        try
+        {
+            if (proc.PriorityClass != desired)
+                proc.PriorityClass = desired;
+            return 1;
+        }
+        catch { return 0; }
+    }
+
+    public static int ReapplyTuningToGameLoop(BoostOptions options, Action<string>? log = null)
+    {
+        int tuned = 0;
+        foreach (var p in Process.GetProcesses())
+        {
+            using (p)
+            {
+                if (!GameLoopDetector.IsGameLoopProcess(p)) continue;
+                try
+                {
+                    if (options.HighProcessPriority)
+                    {
+                        var desired = options.ObsFriendlyMode
+                            ? ProcessPriorityClass.AboveNormal
+                            : options.PriorityLevel switch
+                            {
+                                "Normal" => ProcessPriorityClass.Normal,
+                                "High" => ProcessPriorityClass.High,
+                                _ => ProcessPriorityClass.AboveNormal
+                            };
+                        if (p.PriorityClass != desired)
+                        {
+                            p.PriorityClass = desired;
+                            tuned++;
+                        }
+                    }
+                    if (options.ApplyCpuAffinity)
+                    {
+                        var mask = options.AffinityMaskOverride > 0
+                            ? options.AffinityMaskOverride & BuildAllCoresMask(Environment.ProcessorCount)
+                            : BuildAffinityMask(Environment.ProcessorCount, Math.Max(0, options.ReservedCoresForOs));
+                        if (p.ProcessorAffinity.ToInt64() != mask)
+                        {
+                            p.ProcessorAffinity = new IntPtr(mask);
+                            tuned++;
+                        }
+                    }
+                    DisablePowerThrottlingForProcess(p);
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke($"Skipped {p.ProcessName} (PID {p.Id}): {ex.Message}");
+                }
+            }
+        }
+        return tuned;
+    }
+
     private static string RunPowerCfg(string args) =>
         ProcessRunner.Run("powercfg.exe", args, 5000).StdOut;
 }

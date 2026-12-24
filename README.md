@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="104" alt="NITRO TAC app icon">
 </p>
 
-<h1 align="center">NITRO TAC 3.3.3</h1>
+<h1 align="center">NITRO TAC 3.3.4</h1>
 
 <p align="center">
   <strong>Open-source, clean-room, free &amp; subscription-free GameLoop performance optimizer<br>
@@ -14,14 +14,14 @@
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-0078D6?style=flat-square">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square">
   <img alt="UI: WPF" src="https://img.shields.io/badge/UI-WPF-00A86B?style=flat-square">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.3"><img alt="Version 3.3.3" src="https://img.shields.io/badge/version-3.3.3-00FF38?style=flat-square"></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.4"><img alt="Version 3.3.4" src="https://img.shields.io/badge/version-3.3.4-00FF38?style=flat-square"></a>
   <img alt="Tests: 109 passed, 0 failed" src="https://img.shields.io/badge/tests-109%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
   <img alt="Free and subscription-free" src="https://img.shields.io/badge/pricing-subscription--free-FFC400?style=flat-square">
   <img alt="No ads and no telemetry" src="https://img.shields.io/badge/ads%20%26%20telemetry-none-143E35?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.3/NITRO_TAC_3.3.3_Setup.exe"><strong>Download NITRO TAC 3.3.3 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.4/NITRO_TAC_3.3.4_Setup.exe"><strong>Download NITRO TAC 3.3.4 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release and incremental patches</a>
 </p>
@@ -61,7 +61,7 @@
 
 ## Overview
 
-**NITRO TAC 3.3.3** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
+**NITRO TAC 3.3.4** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
 
 The application is organized around **9 screens** and a single bottom-bar **Apply optimization** pipeline. It keeps **GameLoop emulator settings** and **PUBG in-game targets** strictly separate, verifies configuration writes with read-back checks, and states clearly what each layer can and cannot prove.
 
@@ -80,6 +80,7 @@ The application is organized around **9 screens** and a single bottom-bar **Appl
 - **3.3.1 fixes:** the 14-topic bilingual interactive guide removed by mistake in 3.3.0 is restored in Health & Setup; keymap verification now tolerates GameLoop's SQLite trigger injecting `RawInputOffset="0.000000"` (so apply and ready-keymap import no longer report a false `Keymap was written but could not be verified in Configs.db`); and the optional PUBG `Active.sav` path now reports truncated GVAS saves clearly, restores the latest valid local backup automatically, verifies `666` permissions, flushes PUBG with `am force-stop` + `sync` before closing the emulator, and hardens Undo to accept only valid backups.
 - **3.3.2 fixes:** GameLoop 7.0.19.x TAC/GLABox builds are detected and handled, unified Apply now runs the atomic pre-write gate (closes GameLoop processes and service, polls up to 20 s, then checks `Configs.db`/`-wal`/`-shm` locks before any SQLite write), both display and keymap writes validate the database schema up front, safety backups rotate with at most three timestamped snapshots plus the legacy `.nitrotac.bak`, CPU/RAM history uses a bounded ring buffer, the diagnostics log rotates at 256 KB and is included in **Create log**, and loopback ADB discovery only trusts GameLoop-owned ports while still including verified legacy ports.
 - **3.3.3 fixes:** temporarily locks the **Quad HD 2K** and **Ultra HD 4K** GameLoop Quality (clarity gear) options and the **Extreme HDR** Match/Lobby quality option with a localized **Coming Soon** label, tooltip and inline note; legacy saved/staged profiles reset locked values to Auto at the UI/apply boundary, and the planner plus queued `Active.sav` patch path refuse Extreme HDR. All other options and core mappings are unchanged.
+- **3.3.4 fixes:** adds **Dynamic FPS Cap** (auto-lowers emulator FPS cap when CPU/GPU load exceeds 85% or frame time exceeds 20 ms) and **Process Priority Lock** (re-applies Above Normal/High priority to GameLoop processes on every apply cycle) in Boost Lab; adds **Safe Perspective Switch** with automatic backup/restore of display profile and keymap layout before changing Window aspect or canvas size; replaces `chmod 666` on PUBG `Active.sav` with `chmod 600` (attempts `run-as` first, then direct chmod as fallback).
 - **2K / 4K and Gaming Resolution 2K fix in 3.3.0:** choosing Quality `Quad HD 2K` / `Ultra HD 4K` or the `Ultra HD 2K` resolution now writes explicit aspect-aware target dimensions (`resolution`, `landscape_size`, `landscape_render_wnd_size`) plus the clarity gear and PUBG `resolution=2` to `Configs.db`, so GameLoop creates a larger virtual display regardless of the selected Window perspective or Windows desktop size (for example 2K on 4:3 → 2560×1920, 4K on 4:3 → 3840×2880). GPU/Vulkan compatibility and desktop size are shown as warning/notes only, never as a silent downgrade. Window aspect and keymap fixes (4:3 calibration and legacy layout rebasing) are included.
 - **Installer fix in 3.2.0:** Setup now always runs elevated (`UsePreviousPrivileges=no`), disables Inno's Restart Manager (the app hides in the tray and cancels WM_CLOSE), and stops any running `NitroTac.exe` in `PrepareToInstall` before replacing locked runtime DLLs such as `clrjit.dll` (`DeleteFile failed; code 5`).
 - **Music playback fix in 3.2.0:** the bundled MP3 now plays through Windows MCI (`winmm.dll` `mciSendString`, `type mpegvideo`) instead of WPF `MediaPlayer`, which failed on machines without Windows Media Player (`Windows Media Player version 10 or later is required`).

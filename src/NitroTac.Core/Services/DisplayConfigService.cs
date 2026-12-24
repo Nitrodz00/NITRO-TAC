@@ -5,6 +5,8 @@ namespace NitroTac.Core.Services;
 
 public sealed record ConfigDiffLine(string Key, string OldValue, string NewValue);
 
+public sealed record PerspectiveSwitchResult(bool Success, PerspectiveAspectProfile? Previous, PerspectiveAspectProfile? Next, string Message, IReadOnlyList<ConfigDiffLine> Changes);
+
 public sealed class DisplayApplyResult
 {
     public bool Success { get; init; }
@@ -290,7 +292,81 @@ public sealed class DisplayConfigService
         return Apply(MigrateProfile(backup), install, createBackup: false);
     }
 
-    /// <summary>GameLoop 7.x renderer enum: 0 = Auto, 1 = OpenGL, 2 = Vulkan (no DirectX renderer in 7.x).</summary>
+    /// <summary>
+    /// Switches the perspective canvas safely: backs up the current display profile + keymap
+    /// layout, applies the target perspective dimensions/aspect, normalizes buttons to the new
+    /// canvas, and returns a result that can be rolled back via <see cref="RestoreBackup"/>.
+    /// </summary>
+    public PerspectiveSwitchResult SafeSwitchPerspective(
+        string? targetPerspectiveId,
+        int? customWidth,
+        int? customHeight,
+        GameLoopInstallInfo install,
+        bool applyAspect = true)
+    {
+        var previous = LoadProfile();
+        var previousPersp = PerspectiveProfileCatalog.ForSize(previous.Width, previous.Height);
+
+        PerspectiveAspectProfile next;
+        if (!string.IsNullOrWhiteSpace(targetPerspectiveId))
+        {
+            next = PerspectiveProfileCatalog.FindById(targetPerspectiveId)
+                ?? throw new InvalidOperationException($"Perspective '{targetPerspectiveId}' not found.");
+        }
+        else if (customWidth.HasValue && customHeight.HasValue)
+        {
+            next = PerspectiveProfileCatalog.Custom(customWidth.Value, customHeight.Value);
+        }
+        else
+        {
+            return new PerspectiveSwitchResult(false, previousPersp, null,
+                "No target perspective specified.", []);
+        }
+
+        var nextClone = next with { };
+
+        // Aspect compatibility: if the new canvas aspect differs materially from current,
+        // warn but do not block — the caller decides whether to force aspect.
+        var currentAspect = previous.Width > 0 && previous.Height > 0
+            ? (double)previous.Width / previous.Height : 16.0 / 9.0;
+        var aspectChanged = Math.Abs(currentAspect - nextClone.Aspect) / currentAspect > 0.02;
+
+        var updated = previous.Clone() as DisplayProfile ?? previous;
+        updated.IpadViewMode = GameLoopDisplayMapping.AspectIdForRatio(nextClone.Aspect) ?? GameLoopDisplayMapping.AspectOff;
+        updated.Width = nextClone.Width;
+        updated.Height = nextClone.Height;
+        updated.Normalize();
+        updated.SanitizeComingSoonSelections();
+
+        var diffs = PreviewDiff(previous, updated);
+
+        // Backup before applying
+        _store.Save(BackupFile, previous);
+
+        var applyResult = Apply(updated, install, createBackup: false, applyAspect: applyAspect,
+            canvasAspect: nextClone.Aspect);
+
+        return new PerspectiveSwitchResult(
+            applyResult.Success,
+            previousPersp,
+            nextClone,
+            applyResult.Message + (aspectChanged ? $" Aspect changed from {PerspectiveAspectProfile.FormatAspect(currentAspect)} to {nextClone.AspectLabel}." : ""),
+            diffs);
+    }
+
+    /// <summary>
+    /// Maps a GameLoop aspect preset id back to a canonical perspective profile id, or null.
+    /// </summary>
+    public static string? PerspectiveIdForAspect(string? aspectId) => aspectId switch
+    {
+        GameLoopDisplayMapping.AspectIpad43 => "ipad-1440x1080",
+        GameLoopDisplayMapping.AspectIpadPro11 => "ipad-2048x1536",
+        GameLoopDisplayMapping.AspectTablet1610 => "ipad-2560x1600",
+        GameLoopDisplayMapping.AspectUltrawide219 => "normal-2560x1080",
+        _ => null
+    };
+
+    /// <summary>GameLoop render-gear value. 0 means "default / use custom window size".</summary>
     public static int MapGameLoop7RenderMode(RenderApi api) => api switch
     {
         RenderApi.Auto => 0,
