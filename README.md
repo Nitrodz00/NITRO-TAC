@@ -21,6 +21,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.2.0/NITRO_TAC_3.2.0_Setup.exe"><strong>Download NITRO TAC 3.2.0 for Windows x64 (Setup.exe)</strong></a>
+  <br>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release and incremental patches</a>
+</p>
+
+<p align="center">
   <img src="docs/assets/hero-banner.png" alt="NITRO TAC hero banner with neon-emerald tech grid, wave and rings" width="100%">
 </p>
 
