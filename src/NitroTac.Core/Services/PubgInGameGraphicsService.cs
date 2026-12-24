@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Text.RegularExpressions;
+using NitroTac.Core.Models;
 
 namespace NitroTac.Core.Services;
 
@@ -60,6 +61,9 @@ public sealed class PendingPubgApply
 
     public bool IsValid()
     {
+        if (DisplayProfile.IsInGameQualityComingSoon(PubgGraphicsTierCatalog.MenuQualityLabel(Quality)) ||
+            DisplayProfile.IsInGameQualityComingSoon(PubgGraphicsTierCatalog.MenuQualityLabel(LobbyQuality ?? Quality)))
+            return false;
         var lq = LobbyQuality ?? Quality;
         var lf = LobbyFrameRate ?? FrameRate;
         return PubgGraphicsTierCatalog.IsInRange(Quality, FrameRate) && PubgGraphicsTierCatalog.IsInRange(lq, lf);

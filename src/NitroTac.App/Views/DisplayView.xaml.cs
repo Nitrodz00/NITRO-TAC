@@ -70,8 +70,12 @@ public partial class DisplayView : UserControl
         Res2KSub.Text = L["Display.Res2KSub"];
         ClarityGearLabel.Text = L["Display.ClarityGear"];
         ClarityGearAuto.Content = L["Display.ClarityAuto"];
-        ClarityGear4K.Content = L["Display.Clarity4K"];
-        ClarityGear2K.Content = L["Display.Clarity2K"];
+        var comingSoon = L["Display.ComingSoon"];
+        ClarityGear4K.Content = $"{L["Display.Clarity4K"]}  ·  {comingSoon}";
+        ClarityGear2K.Content = $"{L["Display.Clarity2K"]}  ·  {comingSoon}";
+        ClarityGear4K.ToolTip = L["Display.ClarityComingSoonNote"];
+        ClarityGear2K.ToolTip = L["Display.ClarityComingSoonNote"];
+        ClarityComingSoonNote.Text = L["Display.ClarityComingSoonNote"];
         ClarityGear1080.Content = L["Display.Clarity1080"];
         ClarityGear900.Content = L["Display.Clarity900"];
         ClarityGear720.Content = L["Display.Clarity720"];
@@ -100,6 +104,7 @@ public partial class DisplayView : UserControl
         LobbyFrameLabel.Text = L["Display.LobbyFrame"];
         LobbyQualityLabel.Text = L["Display.LobbyQuality"];
         InGameNote.Text = L["Display.InGameNote"];
+        PubgComingSoonNote.Text = L["Display.PubgComingSoonNote"];
         InGameApplyTitle.Text = L["Display.InGameApplyTitle"];
         InGameApplyNote.Text = L["Display.InGameApplyNote"];
         PubgAdbCheck.Content = L["Display.PubgAdbConsent"];
@@ -287,12 +292,24 @@ public partial class DisplayView : UserControl
             combo.Items.Add(new ComboBoxItem { Content = o.Label, Tag = PubgGraphicsTierCatalog.CanonicalFrameTarget(o.Value) });
     }
 
-    private static void FillQualityCombo(ComboBox combo)
+    private void FillQualityCombo(ComboBox combo)
     {
+        var comingSoon = App.State.L["Display.ComingSoon"];
+        var lockedTooltip = App.State.L["Display.PubgComingSoonNote"];
         combo.Items.Clear();
         combo.Items.Add(new ComboBoxItem { Content = "Auto", Tag = "Auto" });
         foreach (var o in PubgGraphicsTierCatalog.Qualities)
-            combo.Items.Add(new ComboBoxItem { Content = o.Label, Tag = PubgGraphicsTierCatalog.CanonicalQualityTarget(o.Value) });
+        {
+            var target = PubgGraphicsTierCatalog.CanonicalQualityTarget(o.Value);
+            var locked = DisplayProfile.IsInGameQualityComingSoon(target);
+            combo.Items.Add(new ComboBoxItem
+            {
+                Content = locked ? $"{o.Label}  ·  {comingSoon}" : o.Label,
+                Tag = target,
+                IsEnabled = !locked,
+                ToolTip = locked ? lockedTooltip : null
+            });
+        }
     }
 
     private void OnSubTabClick(object sender, RoutedEventArgs e)
@@ -309,6 +326,7 @@ public partial class DisplayView : UserControl
     private void BindProfile()
     {
         _profile.Normalize();
+        _profile.SanitizeComingSoonSelections();
         _windowSelection.Normalize();
         _binding = true;
         try
@@ -318,10 +336,7 @@ public partial class DisplayView : UserControl
             Res2K.IsChecked = _profile.Width == 2560 && _profile.Height == 1440;
 
             SelectGraphicsTile(_profile.Quality);
-            var gearForUi = _profile.ClarityGear == 0 && GameLoopDisplayMapping.ClarityForResolution(_profile.Width, _profile.Height) == 1
-                ? 1
-                : _profile.ClarityGear;
-            SelectComboByTag(ClarityGearCombo, gearForUi.ToString());
+            SelectComboByTag(ClarityGearCombo, _profile.ClarityGear.ToString());
             SelectByContent(MatchFpsCombo, _profile.MatchFps.ToString());
             SelectComboByTag(MatchQualityCombo, DisplayProfile.NormalizeInGameTarget(_profile.InGameGraphicsTarget));
             SelectComboByTag(LobbyQualityCombo, DisplayProfile.NormalizeInGameTarget(_profile.InGameLobbyGraphicsTarget));
@@ -575,6 +590,7 @@ public partial class DisplayView : UserControl
         if (DisableFsoCheck != null) p.DisableFullscreenOptimizations = DisableFsoCheck.IsChecked == true;
         if (OverlayCheck != null) p.OverlayEnabled = OverlayCheck.IsChecked == true;
         p.Normalize();
+        p.SanitizeComingSoonSelections();
         return p;
     }
 
@@ -706,7 +722,13 @@ public partial class DisplayView : UserControl
             RefreshMonitorMode();
         var window = WindowSelectionService.Resolve(_windowSelection, CurrentDevice());
         var derivedGear = GameLoopDisplayMapping.ClarityForResolution(p.Width, p.Height);
-        if (p.ClarityGear is >= 1 and <= 5 && p.ClarityGear != derivedGear)
+        if (DisplayProfile.IsClarityGearComingSoon(p.ClarityGear))
+        {
+            lines.Add(rtl
+                ? "خيارا Quad HD 2K و Ultra HD 4K في clarity gear مقفلان مؤقتاً (قريباً) ولن يُطبَّقا."
+                : "Quad HD 2K and Ultra HD 4K clarity gear options are locked (Coming Soon) and will not be applied.");
+        }
+        else if (p.ClarityGear is >= 1 and <= 5 && p.ClarityGear != derivedGear)
         {
             var label = GameLoopDisplayMapping.ClarityGearLabel(p.ClarityGear, p.Width, p.Height);
             var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(p.ClarityGear, p.Width, p.Height, window.Profile.Aspect);

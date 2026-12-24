@@ -131,12 +131,13 @@
                         <TextBlock x:Name="ClarityGearLabel" Text="GameLoop Quality (clarity gear)" Style="{StaticResource MutedLabelStyle}" Margin="0,12,0,4"/>
                         <ComboBox x:Name="ClarityGearCombo" SelectionChanged="OnClarityGearChanged">
                             <ComboBoxItem x:Name="ClarityGearAuto" Content="Auto (from resolution)" Tag="0"/>
-                            <ComboBoxItem x:Name="ClarityGear4K" Content="Ultra HD 4K" Tag="1"/>
-                            <ComboBoxItem x:Name="ClarityGear2K" Content="Quad HD 2K" Tag="2"/>
+                            <ComboBoxItem x:Name="ClarityGear4K" Content="Ultra HD 4K" Tag="1" IsEnabled="False"/>
+                            <ComboBoxItem x:Name="ClarityGear2K" Content="Quad HD 2K" Tag="2" IsEnabled="False"/>
                             <ComboBoxItem x:Name="ClarityGear1080" Content="Full HD 1080p" Tag="3"/>
                             <ComboBoxItem x:Name="ClarityGear900" Content="HD+ 900p" Tag="4"/>
                             <ComboBoxItem x:Name="ClarityGear720" Content="HD 720p" Tag="5"/>
                         </ComboBox>
+                        <TextBlock x:Name="ClarityComingSoonNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
 
                         <TextBlock x:Name="FpsCapLabel" Text="GameLoop FPS cap" Style="{StaticResource MutedLabelStyle}" Margin="0,12,0,4"/>
                         <ComboBox x:Name="MatchFpsCombo" SelectionChanged="OnSelectionChanged">
@@ -169,7 +170,7 @@
                             </RadioButton>
                         </UniformGrid>
                         <TextBlock x:Name="QualNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,10,0,0"
-                                   Text="Written to GameLoop (gameloop.game_display.profile.pubgm_global). HDR / Ultra HDR / Extreme HDR belong to PUBG GRAPHICS."/>
+                                   Text="Written to GameLoop (gameloop.game_display.profile.pubgm_global). HDR / Ultra HDR belong to PUBG GRAPHICS; Extreme HDR is Coming Soon."/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -215,7 +216,8 @@
                     </UniformGrid>
 
                     <TextBlock x:Name="InGameNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,10,0,0"
-                               Text="Lobby = Auto falls back to Match. HDR / Ultra HDR / Extreme HDR and 120 FPS rendering can only be confirmed visually inside PUBG → Settings → Graphics → Customize → Combat."/>
+                               Text="Lobby = Auto falls back to Match. HDR / Ultra HDR and 120 FPS rendering can only be confirmed visually inside PUBG → Settings → Graphics → Customize → Combat."/>
+                    <TextBlock x:Name="PubgComingSoonNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
 
                     <Border Background="#071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
                         <StackPanel>

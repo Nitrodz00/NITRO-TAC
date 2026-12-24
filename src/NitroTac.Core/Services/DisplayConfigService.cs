@@ -102,6 +102,7 @@ public sealed class DisplayConfigService
     public DisplayApplyResult Apply(DisplayProfile profile, GameLoopInstallInfo install, bool createBackup = true, bool applyAspect = false, bool enableAdb = false, double? canvasAspect = null, bool enforceWriteGate = false)
     {
         profile.Normalize();
+        profile.SanitizeComingSoonSelections();
         var previous = LoadProfile();
         var diffs = PreviewDiff(previous, profile);
 

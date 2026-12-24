@@ -1838,7 +1838,7 @@ END;";
         Assert(diffs.Any(d => d.Key == "Window"), "Window diff missing");
 
         var gearPending = pending.Clone();
-        gearPending.ClarityGear = 1;
+        gearPending.ClarityGear = 5;
         var gearDiffs = UnifiedOptimizationPlanner.BuildLiveDiff(saved, gearPending, savedWindow, savedWindow, phone);
         Assert(gearDiffs.Any(d => d.Key == "GameLoop Quality (clarity gear)"), "Clarity gear diff missing");
 
@@ -1861,7 +1861,77 @@ END;";
         Assert(capWarnings.Any(w => w.Contains("Desktop note")), "Desktop window note missing for 2K on a 1080p desktop");
         var manualGearWarnings = UnifiedOptimizationPlanner.BuildWarnings(gearPending, savedWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true, 3840, 2160);
         Assert(manualGearWarnings.Any(w => w.Contains("clarity gear is set manually")), "Manual clarity gear warning missing");
-        Assert(manualGearWarnings.Any(w => w.Contains("3840×2160") && w.Contains("Ultra HD 2K")), "Manual gear warning must show target size and Gaming Resolution");
+        Assert(manualGearWarnings.Any(w => w.Contains("1280×720") && w.Contains("SD 720P")), "Manual gear warning must show target size and Gaming Resolution");
+    });
+
+    Check("Coming Soon locks clarity 4K/2K and Extreme HDR and sanitizes stale values", () =>
+    {
+        Assert(DisplayProfile.IsClarityGearComingSoon(1) && DisplayProfile.IsClarityGearComingSoon(2), "4K/2K clarity gears must be locked");
+        Assert(!DisplayProfile.IsClarityGearComingSoon(0) && !DisplayProfile.IsClarityGearComingSoon(3) &&
+               !DisplayProfile.IsClarityGearComingSoon(4) && !DisplayProfile.IsClarityGearComingSoon(5),
+            "Auto/1080p/900p/720p clarity gears must stay available");
+        Assert(DisplayProfile.IsInGameQualityComingSoon("Extreme HDR") && DisplayProfile.IsInGameQualityComingSoon("extreme hdr"),
+            "Extreme HDR must be locked case-insensitively");
+        Assert(!DisplayProfile.IsInGameQualityComingSoon("HDR") && !DisplayProfile.IsInGameQualityComingSoon("Ultra HDR") &&
+               !DisplayProfile.IsInGameQualityComingSoon("Ultra HD"),
+            "HDR and Ultra HDR must remain available");
+
+        var p = new DisplayProfile
+        {
+            Width = 3840,
+            Height = 2160,
+            MatchFps = 120,
+            ClarityGear = 2,
+            InGameGraphicsTarget = "Extreme HDR",
+            InGameFrameRateTarget = "Ultra Extreme",
+            InGameLobbyGraphicsTarget = "Extreme HDR",
+            InGameLobbyFrameRateTarget = "Extreme"
+        };
+        p.Normalize();
+        Assert(p.SanitizeComingSoonSelections(), "Sanitize must report a change for locked selections");
+        Assert(p.ClarityGear == 0 && p.InGameGraphicsTarget == "Auto" && p.InGameLobbyGraphicsTarget == "Auto",
+            "Locked selections must reset to Auto");
+        Assert(p.Width == 3840 && p.Height == 2160 && p.MatchFps == 120 &&
+               p.InGameFrameRateTarget == "Ultra Extreme" && p.InGameLobbyFrameRateTarget == "Extreme",
+            "Safe fields must be preserved");
+        Assert(!p.SanitizeComingSoonSelections(), "Sanitize must be idempotent");
+
+        var unlocked = new DisplayProfile { ClarityGear = 5, InGameGraphicsTarget = "Ultra HDR", InGameLobbyGraphicsTarget = "HDR" };
+        unlocked.Normalize();
+        Assert(!unlocked.SanitizeComingSoonSelections() && unlocked.ClarityGear == 5 &&
+               unlocked.InGameGraphicsTarget == "Ultra HDR" && unlocked.InGameLobbyGraphicsTarget == "HDR",
+            "Unlocked selections must not be modified");
+
+        var extremeHdr = new DisplayProfile { InGameGraphicsTarget = "Extreme HDR", InGameFrameRateTarget = "Ultra Extreme" };
+        extremeHdr.Normalize();
+        Assert(UnifiedOptimizationPlanner.BuildPubgRequest(extremeHdr) == null,
+            "Extreme HDR must never build an Active.sav patch request");
+        var extremeLobby = new DisplayProfile
+        {
+            InGameGraphicsTarget = "Ultra HDR",
+            InGameLobbyGraphicsTarget = "Extreme HDR",
+            InGameFrameRateTarget = "Ultra Extreme"
+        };
+        extremeLobby.Normalize();
+        Assert(UnifiedOptimizationPlanner.BuildPubgRequest(extremeLobby) == null,
+            "Extreme HDR lobby target must never build an Active.sav patch request");
+        var ultra = new DisplayProfile { InGameGraphicsTarget = "Ultra HDR", InGameFrameRateTarget = "Ultra Extreme" };
+        ultra.Normalize();
+        Assert(UnifiedOptimizationPlanner.BuildPubgRequest(ultra)?.Quality == 6, "Ultra HDR must still build a valid request");
+
+        var lockedClarity = new DisplayProfile { Width = 1920, Height = 1080, ClarityGear = 2 };
+        lockedClarity.Normalize();
+        var lockWarnings = UnifiedOptimizationPlanner.BuildWarnings(
+            lockedClarity, new WindowSelection { Mode = "auto" }, new DeviceProfile { Category = DeviceCategory.Phone },
+            RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true);
+        Assert(lockWarnings.Any(w => w.Contains("locked (Coming Soon)")), "Locked clarity gear warning missing");
+        Assert(!lockWarnings.Any(w => w.Contains("clarity gear is set manually")),
+            "Locked gear must not be reported as a manual override that will be applied");
+
+        var pendingExtreme = new PendingPubgApply { Quality = 7, FrameRate = 8, LobbyQuality = 7, LobbyFrameRate = 8 };
+        Assert(!pendingExtreme.IsValid(), "Queued Extreme HDR patch must be rejected");
+        var pendingUltra = new PendingPubgApply { Quality = 6, FrameRate = 8, LobbyQuality = 6, LobbyFrameRate = 8 };
+        Assert(pendingUltra.IsValid(), "Queued Ultra HDR patch must remain valid");
     });
 
     Check("Quick display presets never expose 4K and QAuto keeps emulator profile separate", () =>
@@ -1889,6 +1959,7 @@ END;";
             "Display.LivePreviewEmpty", "Display.LivePreviewHint", "Display.Discard",
             "Display.ClarityGear", "Display.ClarityAuto", "Display.Clarity4K", "Display.Clarity2K",
             "Display.Clarity1080", "Display.Clarity900", "Display.Clarity720",
+            "Display.ComingSoon", "Display.ClarityComingSoonNote", "Display.PubgComingSoonNote",
             "Input.PerspEditing", "Input.PerspEditingHint"
         };
         foreach (var key in required)

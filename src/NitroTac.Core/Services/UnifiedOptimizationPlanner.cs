@@ -10,6 +10,10 @@ public static class UnifiedOptimizationPlanner
 {
     public static PubgInGameApplyRequest? BuildPubgRequest(DisplayProfile profile)
     {
+        if (DisplayProfile.IsInGameQualityComingSoon(profile.InGameGraphicsTarget) ||
+            DisplayProfile.IsInGameQualityComingSoon(profile.InGameLobbyGraphicsTarget) ||
+            DisplayProfile.IsInGameQualityComingSoon(profile.EffectiveLobbyGraphicsTarget))
+            return null;
         var quality = PubgGraphicsTierCatalog.FindQuality(profile.InGameGraphicsTarget);
         var frame = PubgGraphicsTierCatalog.FindFrame(profile.InGameFrameRateTarget);
         // Active.sav is patched for all four fields together; both Match targets must be concrete.
@@ -92,7 +96,9 @@ public static class UnifiedOptimizationPlanner
         else if (resOption.PubgResolution >= 2 && !string.IsNullOrWhiteSpace(compat.Reason)) warnings.Add(compat.Reason);
 
         var derivedGear = GameLoopDisplayMapping.ClarityForResolution(pendingDisplay.Width, pendingDisplay.Height);
-        if (pendingDisplay.ClarityGear is >= 1 and <= 5 && pendingDisplay.ClarityGear != derivedGear)
+        if (DisplayProfile.IsClarityGearComingSoon(pendingDisplay.ClarityGear))
+            warnings.Add("Quad HD 2K and Ultra HD 4K clarity gear options are locked (Coming Soon) and will not be applied.");
+        else if (pendingDisplay.ClarityGear is >= 1 and <= 5 && pendingDisplay.ClarityGear != derivedGear)
         {
             var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(pendingDisplay.ClarityGear, pendingDisplay.Width, pendingDisplay.Height, window.Profile.Aspect);
             var pubgLabel = GameLoopDisplayMapping.PubgResolutionMenuLabel(
@@ -108,8 +114,12 @@ public static class UnifiedOptimizationPlanner
 
         if (applyPubgInGame)
         {
+            var lockedInGameQuality = DisplayProfile.IsInGameQualityComingSoon(pendingDisplay.InGameGraphicsTarget) ||
+                                      DisplayProfile.IsInGameQualityComingSoon(pendingDisplay.InGameLobbyGraphicsTarget);
             var req = BuildPubgRequest(pendingDisplay);
-            if (req != null)
+            if (lockedInGameQuality)
+                warnings.Add("Extreme HDR is locked (Coming Soon) in Match and Lobby quality and will not be patched to Active.sav.");
+            else if (req != null)
                 warnings.Add("PUBG GRAPHICS (experimental): Active.sav will be backed up, patched, byte-exact read-back verified, and re-read after relaunch over GameLoop's ADB bridge. Confirm the result visually in PUBG > Settings > Graphics.");
             else if (!string.Equals(pendingDisplay.InGameGraphicsTarget, "Auto", StringComparison.OrdinalIgnoreCase) ||
                      !string.Equals(pendingDisplay.InGameFrameRateTarget, "Auto", StringComparison.OrdinalIgnoreCase))

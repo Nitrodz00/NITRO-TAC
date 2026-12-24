@@ -123,6 +123,36 @@ public sealed class DisplayProfile
     public static readonly string[] InGameGraphicsOptions =
         ["Auto", "Super Smooth", "Smooth", "Balanced", "HD", "HDR", "Ultra HDR", "Extreme HDR"];
 
+    public const string ExtremeHdrTarget = "Extreme HDR";
+
+    /// <summary>Manual clarity gears 4K (1) and 2K (2) are temporarily locked until in-game application is reliable.</summary>
+    public static bool IsClarityGearComingSoon(int clarityGear) => clarityGear is 1 or 2;
+
+    public static bool IsInGameQualityComingSoon(string? target) =>
+        string.Equals(NormalizeInGameTarget(target), ExtremeHdrTarget, StringComparison.Ordinal);
+
+    /// <summary>Resets temporarily locked selections to safe defaults; returns true when anything changed.</summary>
+    public bool SanitizeComingSoonSelections()
+    {
+        var changed = false;
+        if (IsClarityGearComingSoon(ClarityGear))
+        {
+            ClarityGear = 0;
+            changed = true;
+        }
+        if (IsInGameQualityComingSoon(InGameGraphicsTarget))
+        {
+            InGameGraphicsTarget = "Auto";
+            changed = true;
+        }
+        if (IsInGameQualityComingSoon(InGameLobbyGraphicsTarget))
+        {
+            InGameLobbyGraphicsTarget = "Auto";
+            changed = true;
+        }
+        return changed;
+    }
+
     public static readonly string[] InGameFrameRateOptions =
         ["Auto", "Power Saving", "Medium", "High", "Ultra", "Extreme", "Extreme+", "Ultra Extreme"];
 

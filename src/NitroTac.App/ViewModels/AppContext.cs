@@ -226,7 +226,13 @@ public sealed class AppContextState : IDisposable
         return WindowConfig.Load(appliedId);
     }
 
-    public DisplayProfile GetPendingDisplay() => (_pendingDisplay ?? GetBaselineDisplay()).Clone();
+    public DisplayProfile GetPendingDisplay()
+    {
+        var pending = (_pendingDisplay ?? GetBaselineDisplay()).Clone();
+        pending.Normalize();
+        pending.SanitizeComingSoonSelections();
+        return pending;
+    }
 
     public WindowSelection GetPendingWindow() => (_pendingWindow ?? GetBaselineWindow()).Clone();
 
@@ -237,6 +243,7 @@ public sealed class AppContextState : IDisposable
     public void SetPendingOptimization(DisplayProfile display, WindowSelection window, DeviceProfile? device = null)
     {
         display.Normalize();
+        display.SanitizeComingSoonSelections();
         window.Normalize();
         _pendingDisplay = display.Clone();
         _pendingWindow = window.Clone();

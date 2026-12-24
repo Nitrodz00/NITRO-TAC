@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="104" alt="NITRO TAC app icon">
 </p>
 
-<h1 align="center">NITRO TAC 3.3.2</h1>
+<h1 align="center">NITRO TAC 3.3.3</h1>
 
 <p align="center">
   <strong>Open-source, clean-room, free &amp; subscription-free GameLoop performance optimizer<br>
@@ -14,14 +14,14 @@
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-0078D6?style=flat-square">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square">
   <img alt="UI: WPF" src="https://img.shields.io/badge/UI-WPF-00A86B?style=flat-square">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.2"><img alt="Version 3.3.2" src="https://img.shields.io/badge/version-3.3.2-00FF38?style=flat-square"></a>
-  <img alt="Tests: 108 passed, 0 failed" src="https://img.shields.io/badge/tests-108%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.3"><img alt="Version 3.3.3" src="https://img.shields.io/badge/version-3.3.3-00FF38?style=flat-square"></a>
+  <img alt="Tests: 109 passed, 0 failed" src="https://img.shields.io/badge/tests-109%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
   <img alt="Free and subscription-free" src="https://img.shields.io/badge/pricing-subscription--free-FFC400?style=flat-square">
   <img alt="No ads and no telemetry" src="https://img.shields.io/badge/ads%20%26%20telemetry-none-143E35?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.2/NITRO_TAC_3.3.2_Setup.exe"><strong>Download NITRO TAC 3.3.2 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.3/NITRO_TAC_3.3.3_Setup.exe"><strong>Download NITRO TAC 3.3.3 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release and incremental patches</a>
 </p>
@@ -61,7 +61,7 @@
 
 ## Overview
 
-**NITRO TAC 3.3.2** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
+**NITRO TAC 3.3.3** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
 
 The application is organized around **9 screens** and a single bottom-bar **Apply optimization** pipeline. It keeps **GameLoop emulator settings** and **PUBG in-game targets** strictly separate, verifies configuration writes with read-back checks, and states clearly what each layer can and cannot prove.
 
@@ -79,6 +79,7 @@ The application is organized around **9 screens** and a single bottom-bar **Appl
 - **Single version source and QA gate (Phase 1 hardening):** `Directory.Build.props` is the only version definition. `scripts/get-version.ps1` reads it, `scripts/verify-version.ps1` blocks mismatched tags/csproj/installer/README/release notes, and `scripts/qa-release.ps1` runs the mandatory release gate (clean Release build, all tests, clean self-contained publish, installer, `SHA256SUMS.txt`, smoke launch) documented in [`docs/qa-checklist.md`](docs/qa-checklist.md).
 - **3.3.1 fixes:** the 14-topic bilingual interactive guide removed by mistake in 3.3.0 is restored in Health & Setup; keymap verification now tolerates GameLoop's SQLite trigger injecting `RawInputOffset="0.000000"` (so apply and ready-keymap import no longer report a false `Keymap was written but could not be verified in Configs.db`); and the optional PUBG `Active.sav` path now reports truncated GVAS saves clearly, restores the latest valid local backup automatically, verifies `666` permissions, flushes PUBG with `am force-stop` + `sync` before closing the emulator, and hardens Undo to accept only valid backups.
 - **3.3.2 fixes:** GameLoop 7.0.19.x TAC/GLABox builds are detected and handled, unified Apply now runs the atomic pre-write gate (closes GameLoop processes and service, polls up to 20 s, then checks `Configs.db`/`-wal`/`-shm` locks before any SQLite write), both display and keymap writes validate the database schema up front, safety backups rotate with at most three timestamped snapshots plus the legacy `.nitrotac.bak`, CPU/RAM history uses a bounded ring buffer, the diagnostics log rotates at 256 KB and is included in **Create log**, and loopback ADB discovery only trusts GameLoop-owned ports while still including verified legacy ports.
+- **3.3.3 fixes:** temporarily locks the **Quad HD 2K** and **Ultra HD 4K** GameLoop Quality (clarity gear) options and the **Extreme HDR** Match/Lobby quality option with a localized **Coming Soon** label, tooltip and inline note; legacy saved/staged profiles reset locked values to Auto at the UI/apply boundary, and the planner plus queued `Active.sav` patch path refuse Extreme HDR. All other options and core mappings are unchanged.
 - **2K / 4K and Gaming Resolution 2K fix in 3.3.0:** choosing Quality `Quad HD 2K` / `Ultra HD 4K` or the `Ultra HD 2K` resolution now writes explicit aspect-aware target dimensions (`resolution`, `landscape_size`, `landscape_render_wnd_size`) plus the clarity gear and PUBG `resolution=2` to `Configs.db`, so GameLoop creates a larger virtual display regardless of the selected Window perspective or Windows desktop size (for example 2K on 4:3 → 2560×1920, 4K on 4:3 → 3840×2880). GPU/Vulkan compatibility and desktop size are shown as warning/notes only, never as a silent downgrade. Window aspect and keymap fixes (4:3 calibration and legacy layout rebasing) are included.
 - **Installer fix in 3.2.0:** Setup now always runs elevated (`UsePreviousPrivileges=no`), disables Inno's Restart Manager (the app hides in the tray and cancels WM_CLOSE), and stops any running `NitroTac.exe` in `PrepareToInstall` before replacing locked runtime DLLs such as `clrjit.dll` (`DeleteFile failed; code 5`).
 - **Music playback fix in 3.2.0:** the bundled MP3 now plays through Windows MCI (`winmm.dll` `mciSendString`, `type mpegvideo`) instead of WPF `MediaPlayer`, which failed on machines without Windows Media Player (`Windows Media Player version 10 or later is required`).
@@ -198,7 +199,7 @@ Strictly separated controls with four tabs: **Game**, **Engine**, **Window** and
 
   Quick presets never expose 4K and never change engine settings.
 
-- **GameLoop Quality clarity gear:** can also be overridden manually (`Auto` / `Ultra HD 4K` / `Quad HD 2K` / `Full HD 1080p` / `HD+ 900p` / `HD 720p`) independently of the resolution card.
+- **GameLoop Quality clarity gear:** can also be overridden manually (`Auto` / `Full HD 1080p` / `HD+ 900p` / `HD 720p`); `Ultra HD 4K` and `Quad HD 2K` are temporarily locked and labelled **Coming Soon** until they apply reliably inside the game.
 - **Clarity mapping in `Configs.db`:** `1 = 4K`, `2 = 2K`, `3 = 1080p`, `4 = 900p`, `5 = 720p`.
 - **2K / 4K virtual display sizing:** the target is derived from the explicit Quality gear (4K/2K/…) or base resolution and adapted to the Window aspect (2K 16:9 → 2560×1440, 2K 4:3 → 2560×1920, 4K 4:3 → 3840×2880). Those dimensions are written explicitly to `resolution`, `landscape_size` and `landscape_render_wnd_size` alongside the clarity gear and PUBG Gaming Resolution (`resolution=2` for 2K/4K), so GameLoop creates a virtual display of that size and the emulator renders larger. GPU/Vulkan compatibility is a warning only.
 - **Desktop note:** when the target exceeds the current Windows desktop, the tool explains that the emulator virtual display and game still run at the requested size while the visible host window remains bounded by the desktop area. GameLoop's log may report a lower `max clarity` hint; the tool verifies the requested clarity gear and the actually created virtual-display size instead of treating that hint as a clamp.
@@ -433,7 +434,7 @@ flowchart LR
 
 ## Tests
 
-`tests/NitroTac.Tests` is a self-contained console test runner (no external test framework). The current runner reports **108 passed, 0 failed**.
+`tests/NitroTac.Tests` is a self-contained console test runner (no external test framework). The current runner reports **109 passed, 0 failed**.
 
 > The original README listed 79 checks. Later additions covered Ultimate Performance plan reuse/normalization (81 checks), the updater (86 checks), music volume settings (87 checks), Session Guard mouse-restore read-back verification (88 checks), incremental patch parsing/download refusal/manifest and path validation (91 checks), and Phase 1 update-engine integration tests (96 checks): real PowerShell apply with changed/added/removed files, backups and user-file preservation; double-apply blocking; wrong base version, missing/tampered source, unsafe target paths and missing install directory; locked-file rollback deleting newly added files; rollback restoring removed files; concurrent-apply mutex exclusion; and multi-base patch generation for three bases with matching-version selection. The updater coverage includes tag/version parsing and comparison, GitHub release JSON parsing, installer/checksum selection, incremental patch asset parsing and base-version matching, strict `SHA256SUMS.txt` parsing, and refusal of unverifiable releases/patches before any network call; patch coverage validates the manifest base/target versions, per-file sizes and hashes, zip-slip rejection, apply-script quoting and process wait; music coverage checks default playback, volume clamping, NaN/infinite fallback, and 10% up/down stepping; Session Guard coverage checks that already-matching mouse settings restore successfully instead of staying pending. All original coverage is preserved below.
 
@@ -530,11 +531,11 @@ $v = (.\scripts\get-version.ps1).Trim()
 & "C:\Program Files\Inno Setup 7\ISCC.exe" "/DMyAppVersion=$v" "/DMyAppShortVersion=$v" "/DMyAppVersion4=$v.0" installer\NITRO_TAC.iss
 ```
 
-**Installer:** `NITRO_TAC_3.3.2_Setup.exe` installs to the user-selected folder, creates Desktop and Start Menu shortcuts, registers a standard Windows uninstaller, and launches NITRO TAC elevated after both interactive and silent setups (ShellExecuteEx with `Verb: "runas"`, so a non-elevated per-user setup raises UAC instead of failing with error 740). Setup always runs elevated (`UsePreviousPrivileges=no`), disables Inno's Restart Manager (`CloseApplications=no`) and stops any running `NitroTac.exe` in `PrepareToInstall` before replacing locked runtime DLLs. All wizard pages use the dark neon-emerald NITRO TAC theme (`WizardStyle=modern dark hidebevels includetitlebar`, custom background/side images and the app icon); **English** and **Arabic** setup languages are offered. Both installer and application request Administrator privileges through standard UAC (`requireAdministrator`); shortcuts therefore trigger the normal UAC prompt on later launches. The installer is not commercially code-signed, so Windows SmartScreen may show a warning.
+**Installer:** `NITRO_TAC_3.3.3_Setup.exe` installs to the user-selected folder, creates Desktop and Start Menu shortcuts, registers a standard Windows uninstaller, and launches NITRO TAC elevated after both interactive and silent setups (ShellExecuteEx with `Verb: "runas"`, so a non-elevated per-user setup raises UAC instead of failing with error 740). Setup always runs elevated (`UsePreviousPrivileges=no`), disables Inno's Restart Manager (`CloseApplications=no`) and stops any running `NitroTac.exe` in `PrepareToInstall` before replacing locked runtime DLLs. All wizard pages use the dark neon-emerald NITRO TAC theme (`WizardStyle=modern dark hidebevels includetitlebar`, custom background/side images and the app icon); **English** and **Arabic** setup languages are offered. Both installer and application request Administrator privileges through standard UAC (`requireAdministrator`); shortcuts therefore trigger the normal UAC prompt on later launches. The installer is not commercially code-signed, so Windows SmartScreen may show a warning.
 
 **Release automation:** pushing a `v*` tag triggers `.github/workflows/release.yml`, which verifies the tag against `Directory.Build.props` (`scripts/verify-version.ps1`), runs the mandatory QA release gate (`scripts/qa-release.ps1`), checks out the **last three semver tags** before the new tag, publishes each previous payload and generates all incremental patches in one run (`scripts/make-patch.ps1 -BasePayloads` → `NITRO_TAC_<base>_to_<version>_patch.zip`) with `patch-manifest.json`, hashes the installer and every matching patch into `SHA256SUMS.txt`, requires `docs/release-notes/v$version.md`, and creates a GitHub Release with the installer, all patches, checksum file and detailed release notes. A version mismatch or any QA gate failure stops the workflow before publishing. See [`docs/qa-checklist.md`](docs/qa-checklist.md) for the gate and [`docs/phase-1-changes.md`](docs/phase-1-changes.md) for the Phase 1 change log.
 
-**Release notes:** detailed bilingual notes for each release live in `docs/release-notes/` (for example [`docs/release-notes/v3.3.2.md`](docs/release-notes/v3.3.2.md)). GitHub Releases uses the same file as its release body, and the in-app mandatory update window renders it for users.
+**Release notes:** detailed bilingual notes for each release live in `docs/release-notes/` (for example [`docs/release-notes/v3.3.3.md`](docs/release-notes/v3.3.3.md)). GitHub Releases uses the same file as its release body, and the in-app mandatory update window renders it for users.
 
 ---
 
