@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace NitroTac.Core.Services;
 
-public sealed record UpdateAsset(string Name, string DownloadUrl, long Size);
+public sealed record UpdateAsset(string Name, string DownloadUrl, long Size, string ApiUrl = "");
 
 public sealed class UpdateReleaseInfo
 {
@@ -107,11 +107,14 @@ public sealed class UpdateService
                 var url = item.TryGetProperty("browser_download_url", out var u) && u.ValueKind == JsonValueKind.String
                     ? u.GetString() ?? string.Empty
                     : string.Empty;
+                var apiUrl = item.TryGetProperty("url", out var a) && a.ValueKind == JsonValueKind.String
+                    ? a.GetString() ?? string.Empty
+                    : string.Empty;
                 long size = 0;
                 if (item.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number)
                     s.TryGetInt64(out size);
                 if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(url))
-                    assets.Add(new UpdateAsset(name, url, size));
+                    assets.Add(new UpdateAsset(name, url, size, apiUrl));
             }
         }
 
@@ -267,10 +270,10 @@ public sealed class UpdateService
             var partPath = destPath + ".part";
 
             using var http = CreateClient();
+            var token = CurrentToken();
             string sumsText;
-            using (var sumReq = new HttpRequestMessage(HttpMethod.Get, release.Checksums.DownloadUrl))
+            using (var sumReq = CreateAssetRequest(release.Checksums, token))
             {
-                AddHeaders(sumReq);
                 using var sumResp = await http.SendAsync(sumReq, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 sumResp.EnsureSuccessStatusCode();
                 sumsText = await sumResp.Content.ReadAsStringAsync(cancellationToken);
@@ -278,9 +281,8 @@ public sealed class UpdateService
             if (!TryParseChecksum(sumsText, safeName, out var expectedHash))
                 return new UpdateDownloadResult { Error = $"SHA256SUMS.txt does not contain a valid hash for {safeName}." };
 
-            using (var req = new HttpRequestMessage(HttpMethod.Get, release.Installer.DownloadUrl))
+            using (var req = CreateAssetRequest(release.Installer, token))
             {
-                AddHeaders(req);
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 resp.EnsureSuccessStatusCode();
                 var total = resp.Content.Headers.ContentLength ?? release.Installer.Size;
@@ -324,14 +326,37 @@ public sealed class UpdateService
         }
     }
 
+    private static string? CurrentToken()
+    {
+        var token = Environment.GetEnvironmentVariable(TokenEnvVar);
+        return string.IsNullOrWhiteSpace(token) ? null : token.Trim();
+    }
+
     private static HttpClient CreateClient()
     {
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("NITRO-TAC-Updater/1.0");
-        var token = Environment.GetEnvironmentVariable(TokenEnvVar);
-        if (!string.IsNullOrWhiteSpace(token))
-            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
+        var token = CurrentToken();
+        if (token != null)
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return http;
+    }
+
+    private static HttpRequestMessage CreateAssetRequest(UpdateAsset asset, string? token)
+    {
+        var useApi = token != null &&
+                     Uri.TryCreate(asset.ApiUrl, UriKind.Absolute, out var apiUri) &&
+                     string.Equals(apiUri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
+        if (!useApi)
+        {
+            var direct = new HttpRequestMessage(HttpMethod.Get, asset.DownloadUrl);
+            AddHeaders(direct);
+            return direct;
+        }
+        var request = new HttpRequestMessage(HttpMethod.Get, asset.ApiUrl);
+        request.Headers.Accept.ParseAdd("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+        return request;
     }
 
     private static void AddHeaders(HttpRequestMessage request)

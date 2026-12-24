@@ -1,4 +1,4 @@
-﻿using NitroTac.Core.Models;
+using NitroTac.Core.Models;
 using NitroTac.Core.Services;
 
 int passed = 0;
@@ -1942,12 +1942,13 @@ try
     Check("UpdateService.ParseLatestRelease selects installer, checksums and skips drafts", () =>
     {
         var json = """
-        {"tag_name":"v3.1.0","name":"NITRO TAC 3.1.0","body":"# Notes\n- Music player","html_url":"https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.1.0","published_at":"2026-12-24T10:00:00Z","draft":false,"prerelease":false,"assets":[{"name":"readme.txt","browser_download_url":"https://example.test/readme.txt","size":10},{"name":"NITRO_TAC_3.1.0_Setup.exe","browser_download_url":"https://example.test/setup.exe","size":123456},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/SHA256SUMS.txt","size":128}]}
+        {"tag_name":"v3.1.0","name":"NITRO TAC 3.1.0","body":"# Notes\n- Music player","html_url":"https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.1.0","published_at":"2026-12-24T10:00:00Z","draft":false,"prerelease":false,"assets":[{"name":"readme.txt","browser_download_url":"https://example.test/readme.txt","size":10},{"name":"NITRO_TAC_3.1.0_Setup.exe","browser_download_url":"https://example.test/setup.exe","url":"https://api.github.com/repos/Nitrodz00/NITRO-TAC/releases/assets/123","size":123456},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/SHA256SUMS.txt","size":128}]}
         """;
         var release = UpdateService.ParseLatestRelease(json);
         Assert(release != null, "Valid release must parse");
         Assert(release!.VersionText == "3.1.0" && release.TagName == "v3.1.0" && release.Body.Contains("Music player"), "Release metadata mismatch");
         Assert(release.Installer?.Name == "NITRO_TAC_3.1.0_Setup.exe" && release.Installer.Size == 123456, "Installer asset not selected");
+        Assert(release.Installer?.ApiUrl == "https://api.github.com/repos/Nitrodz00/NITRO-TAC/releases/assets/123", "Installer API URL not parsed");
         Assert(release.Checksums?.Name == "SHA256SUMS.txt" && release.PublishedAt.HasValue, "Checksum asset/published date missing");
 
         Assert(UpdateService.ParseLatestRelease(json.Replace("\"draft\":false", "\"draft\":true")) == null, "Draft release must be ignored");

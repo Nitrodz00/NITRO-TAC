@@ -56,7 +56,7 @@ public partial class SettingsView : UserControl
         MusicDesc.Text = isAr
             ? "تبدأ الموسيقى المضمّنة تلقائياً مع تشغيل NITRO TAC. استخدم إيقاف/تشغيل وأزرار الصوت للتحكم بها، ويُحفظ اختيارك تلقائياً."
             : "Bundled music starts automatically with NITRO TAC. Use Stop/Play and the volume buttons to control it; your choice is saved.";
-        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 0)));
+        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 1)));
         VersionText.Text = isAr ? $"الإصدار المثبت: {current}" : $"Installed version: {current}";
         UpdateStatusText.Text = isAr ? "لم يتم التحقق بعد." : "Not checked yet.";
 
@@ -261,7 +261,7 @@ public partial class SettingsView : UserControl
         var isAr = state.L.IsRtl;
         CheckUpdateBtn.IsEnabled = false;
         UpdateStatusText.Text = isAr ? "جارٍ التحقق من GitHub Releases..." : "Checking GitHub Releases...";
-        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 0));
+        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 1));
         var result = await UpdateService.CheckForUpdateAsync(current);
         if (!result.Success)
         {

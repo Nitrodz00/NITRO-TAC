@@ -12,7 +12,7 @@
     <AssemblyName>NitroTac</AssemblyName>
     <RootNamespace>NitroTac.App</RootNamespace>
     <Product>NITRO TAC</Product>
-    <Version>3.1.0</Version>
+    <Version>3.1.1</Version>
     <Description>Open-source, subscription-free GameLoop performance optimizer and hardware telemetry dashboard.</Description>
   </PropertyGroup>
   <ItemGroup>
