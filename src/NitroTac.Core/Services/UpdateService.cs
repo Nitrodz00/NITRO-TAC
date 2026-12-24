@@ -2,10 +2,20 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NitroTac.Core.Services;
 
 public sealed record UpdateAsset(string Name, string DownloadUrl, long Size, string ApiUrl = "");
+
+public sealed class UpdatePatchInfo
+{
+    public string BaseVersionText { get; init; } = string.Empty;
+    public Version BaseVersion { get; init; } = new(0, 0, 0, 0);
+    public string TargetVersionText { get; init; } = string.Empty;
+    public Version TargetVersion { get; init; } = new(0, 0, 0, 0);
+    public UpdateAsset Asset { get; init; } = new(string.Empty, string.Empty, 0);
+}
 
 public sealed class UpdateReleaseInfo
 {
@@ -18,6 +28,15 @@ public sealed class UpdateReleaseInfo
     public DateTimeOffset? PublishedAt { get; init; }
     public UpdateAsset? Installer { get; init; }
     public UpdateAsset? Checksums { get; init; }
+    public IReadOnlyList<UpdatePatchInfo> Patches { get; init; } = [];
+
+    public UpdatePatchInfo? FindPatchFor(Version currentVersion)
+    {
+        var current = UpdateService.NormalizeVersion(currentVersion);
+        return Patches.FirstOrDefault(p =>
+            p.BaseVersion == current &&
+            p.TargetVersion == UpdateService.NormalizeVersion(Version));
+    }
 }
 
 public sealed class UpdateCheckResult
@@ -35,6 +54,7 @@ public sealed class UpdateDownloadResult
     public bool Success { get; init; }
     public string FilePath { get; init; } = string.Empty;
     public string Sha256 { get; init; } = string.Empty;
+    public bool IsPatch { get; init; }
     public string Error { get; init; } = string.Empty;
 }
 
@@ -128,6 +148,23 @@ public sealed class UpdateService
                 a.Name.Contains("sha256", StringComparison.OrdinalIgnoreCase) &&
                 a.Name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase));
 
+        var patches = new List<UpdatePatchInfo>();
+        foreach (var asset in assets)
+        {
+            var match = PatchAssetRegex.Match(asset.Name);
+            if (!match.Success) continue;
+            if (!TryParseTagVersion(match.Groups[1].Value, out var baseVersion)) continue;
+            if (!TryParseTagVersion(match.Groups[2].Value, out var targetVersion)) continue;
+            patches.Add(new UpdatePatchInfo
+            {
+                BaseVersionText = FormatVersion(baseVersion),
+                BaseVersion = NormalizeVersion(baseVersion),
+                TargetVersionText = FormatVersion(targetVersion),
+                TargetVersion = NormalizeVersion(targetVersion),
+                Asset = asset
+            });
+        }
+
         DateTimeOffset? published = null;
         if (root.TryGetProperty("published_at", out var pubEl) && pubEl.ValueKind == JsonValueKind.String &&
             DateTimeOffset.TryParse(pubEl.GetString(), out var parsedPublished))
@@ -143,9 +180,14 @@ public sealed class UpdateService
             HtmlUrl = GetString(root, "html_url"),
             PublishedAt = published,
             Installer = installer,
-            Checksums = checksums
+            Checksums = checksums,
+            Patches = patches
         };
     }
+
+    private static readonly Regex PatchAssetRegex = new(
+        @"^NITRO_TAC_(\d+(?:\.\d+){1,3})_to_(\d+(?:\.\d+){1,3})_patch\.zip$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static UpdateCheckResult EvaluateLatest(string json, Version currentVersion)
     {
@@ -248,20 +290,45 @@ public sealed class UpdateService
         return false;
     }
 
-    public static async Task<UpdateDownloadResult> DownloadInstallerAsync(
+    public static Task<UpdateDownloadResult> DownloadInstallerAsync(
         UpdateReleaseInfo release,
         string targetDirectory,
         IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         if (release.Installer == null)
-            return new UpdateDownloadResult { Error = "This release does not include a Windows installer EXE." };
-        if (release.Checksums == null)
-            return new UpdateDownloadResult { Error = "This release does not include SHA256SUMS.txt, so the installer cannot be verified." };
+            return Task.FromResult(new UpdateDownloadResult { Error = "This release does not include a Windows installer EXE." });
+        return DownloadVerifiedAssetAsync(release, release.Installer, ".exe", "installer", targetDirectory, progress, cancellationToken);
+    }
 
-        var safeName = Path.GetFileName(release.Installer.Name);
-        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            return new UpdateDownloadResult { Error = "The installer asset name is invalid." };
+    public static Task<UpdateDownloadResult> DownloadPatchAsync(
+        UpdateReleaseInfo release,
+        UpdateAsset patch,
+        string targetDirectory,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return DownloadVerifiedAssetAsync(release, patch, ".zip", "incremental patch", targetDirectory, progress, cancellationToken);
+    }
+
+    private static async Task<UpdateDownloadResult> DownloadVerifiedAssetAsync(
+        UpdateReleaseInfo release,
+        UpdateAsset asset,
+        string requiredExtension,
+        string assetLabel,
+        string targetDirectory,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (release.Checksums == null)
+            return new UpdateDownloadResult { Error = "This release does not include SHA256SUMS.txt, so the " + assetLabel + " cannot be verified." };
+        if (string.IsNullOrWhiteSpace(asset.DownloadUrl))
+            return new UpdateDownloadResult { Error = $"The {assetLabel} asset has no download URL." };
+
+        var safeName = Path.GetFileName(asset.Name);
+        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(requiredExtension, StringComparison.OrdinalIgnoreCase) ||
+            safeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return new UpdateDownloadResult { Error = $"The {assetLabel} asset name is invalid." };
 
         try
         {
@@ -281,11 +348,11 @@ public sealed class UpdateService
             if (!TryParseChecksum(sumsText, safeName, out var expectedHash))
                 return new UpdateDownloadResult { Error = $"SHA256SUMS.txt does not contain a valid hash for {safeName}." };
 
-            using (var req = CreateAssetRequest(release.Installer, token))
+            using (var req = CreateAssetRequest(asset, token))
             {
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 resp.EnsureSuccessStatusCode();
-                var total = resp.Content.Headers.ContentLength ?? release.Installer.Size;
+                var total = resp.Content.Headers.ContentLength ?? asset.Size;
                 await using var input = await resp.Content.ReadAsStreamAsync(cancellationToken);
                 await using var output = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
                 var buffer = new byte[81920];
@@ -314,7 +381,13 @@ public sealed class UpdateService
             }
             File.Move(partPath, destPath, overwrite: true);
             progress?.Report(1);
-            return new UpdateDownloadResult { Success = true, FilePath = destPath, Sha256 = actualHash };
+            return new UpdateDownloadResult
+            {
+                Success = true,
+                FilePath = destPath,
+                Sha256 = actualHash,
+                IsPatch = string.Equals(requiredExtension, ".zip", StringComparison.OrdinalIgnoreCase)
+            };
         }
         catch (OperationCanceledException)
         {

@@ -1,12 +1,12 @@
 #define MyAppName "NITRO TAC"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.1.3"
+  #define MyAppVersion "3.2.0"
 #endif
 #ifndef MyAppShortVersion
-  #define MyAppShortVersion "3.1.3"
+  #define MyAppShortVersion "3.2.0"
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "3.1.3.0"
+  #define MyAppVersion4 "3.2.0.0"
 #endif
 #ifndef MyPrivilegesRequired
   #define MyPrivilegesRequired "admin"
@@ -31,6 +31,9 @@ DisableDirPage=no
 DisableProgramGroupPage=yes
 AllowNoIcons=no
 PrivilegesRequired={#MyPrivilegesRequired}
+; Always run elevated, even when updating an older per-user preflight install. A non-elevated
+; Setup cannot close the elevated NitroTac.exe instance or replace loaded runtime DLLs.
+UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -49,7 +52,9 @@ WizardSmallImageFile={#MyAppIconPng}
 WizardImageBackColor=#050D0D
 WizardSmallImageBackColor=#050D0D
 DisableWelcomePage=no
-CloseApplications=yes
+; NITRO TAC can hide in the tray and cancel WM_CLOSE, so Inno's Restart Manager cannot close it.
+; CloseApplications is disabled and [Code] terminates any running instance before file replacement.
+CloseApplications=no
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion4}
 VersionInfoCompany={#MyAppPublisher}
@@ -75,3 +80,15 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 ; present), and CreateProcess of the requireAdministrator NitroTac.exe then fails with error 740.
 ; "runas" handles elevation through the normal UAC prompt in both interactive and silent setups.
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait shellexec; Verb: "runas"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Stop any running NITRO TAC instance (including an elevated tray instance) so runtime DLLs
+  // such as clrjit.dll are not locked while Setup replaces files.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM NitroTac.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
+end;

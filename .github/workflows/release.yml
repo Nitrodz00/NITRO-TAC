@@ -16,6 +16,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup .NET 8
@@ -65,6 +66,28 @@ jobs:
             if (-not (Test-Path $path)) { throw "Published payload is missing $path" }
           }
 
+      - name: Build previous payload and incremental patch
+        shell: pwsh
+        run: |
+          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $prevTag = git describe --tags --abbrev=0 HEAD^ 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $prevTag -or $prevTag -notmatch '^v\d+\.\d+\.\d+') {
+            Write-Host "No previous version tag found; skipping incremental patch."
+            exit 0
+          }
+          $baseVersion = $prevTag.TrimStart('v')
+          Write-Host "Generating incremental patch from $baseVersion to $version"
+          git archive --format=zip -o prev-payload.zip $prevTag
+          if ($LASTEXITCODE -ne 0) { throw "git archive $prevTag failed" }
+          $prevSrc = Join-Path $env:RUNNER_TEMP "nitro-prev-src"
+          if (Test-Path $prevSrc) { Remove-Item $prevSrc -Recurse -Force }
+          Expand-Archive -Path prev-payload.zip -DestinationPath $prevSrc -Force
+          dotnet publish (Join-Path $prevSrc "src/NitroTac.App/NitroTac.App.csproj") -c Release -r win-x64 --self-contained true -o "staging/prev-payload/NitroTac" --nologo
+          if ($LASTEXITCODE -ne 0) { throw "Publishing previous payload $prevTag failed" }
+          $patchName = "NITRO_TAC_${baseVersion}_to_${version}_patch.zip"
+          pwsh -NoProfile -File "scripts/make-patch.ps1" -OldPayload "staging/prev-payload/NitroTac" -NewPayload "staging/installer/NitroTac" -BaseVersion $baseVersion -Version $version -OutputZip (Join-Path "dist" $patchName)
+          if ($LASTEXITCODE -ne 0) { throw "Incremental patch generation failed" }
+
       - name: Build EXE installer
         shell: pwsh
         run: |
@@ -106,8 +129,15 @@ jobs:
           $installer = Get-Item -Path (Join-Path "dist" $expectedName) -ErrorAction SilentlyContinue
           if (-not $installer) { throw "Installer $expectedName was not produced in dist\" }
           $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
-          "$hash  $($installer.Name)" | Set-Content -Encoding ascii SHA256SUMS.txt
+          $sums = @("$hash  $($installer.Name)")
           Write-Host "Installer=$($installer.Name) SHA256=$hash"
+          $patch = Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($patch) {
+            $patchHash = (Get-FileHash -Algorithm SHA256 $patch.FullName).Hash.ToLowerInvariant()
+            $sums += "$patchHash  $($patch.Name)"
+            Write-Host "Patch=$($patch.Name) SHA256=$patchHash Size=$($patch.Length)"
+          }
+          $sums | Set-Content -Encoding ascii SHA256SUMS.txt
           $notesPath = "docs/release-notes/v$version.md"
           if (-not (Test-Path $notesPath)) { throw "Missing detailed release notes: $notesPath" }
           Copy-Item $notesPath release-notes.md -Force
@@ -120,5 +150,9 @@ jobs:
           $version = "$env:GITHUB_REF_NAME".TrimStart('v')
           $installer = Get-Item -Path (Join-Path "dist" "NITRO_TAC_${version}_Setup.exe") -ErrorAction SilentlyContinue
           if (-not $installer) { throw "Installer NITRO_TAC_${version}_Setup.exe was not found for release." }
-          gh release create "$env:GITHUB_REF_NAME" $installer.FullName SHA256SUMS.txt --title "NITRO TAC $version" --notes-file release-notes.md --verify-tag
+          $assets = @($installer.FullName)
+          $patch = Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($patch) { $assets += $patch.FullName }
+          $assets += (Join-Path (Get-Location) "SHA256SUMS.txt")
+          gh release create "$env:GITHUB_REF_NAME" @assets --title "NITRO TAC $version" --notes-file release-notes.md --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

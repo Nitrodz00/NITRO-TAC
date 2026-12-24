@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -24,7 +24,6 @@ public partial class SettingsView : UserControl
             : "Guide, desktop shortcuts, language, while-you-play app modes (all FREE), and GameLoop startup management.";
         GuideTitle.Text = isAr ? "دليل البدء السريع" : "Quick start guide";
         GuideDesc.Text = isAr ? "تعرّف على أماكن الإعدادات وكيف يحمي حارس الجلسة جهازك." : "Learn where every setting lives and how Session Guard protects your PC.";
-        GuideBtn.Content = isAr ? "فتح الدليل" : "Open guide";
         QuickStartBtn.Content = isAr ? "فتح GUIDE QUICK START" : "Open GUIDE QUICK START";
         ShortcutTitle.Text = isAr ? "اختصار اللعبة على سطح المكتب" : "Desktop game shortcut";
         ShortcutDesc.Text = isAr
@@ -56,7 +55,7 @@ public partial class SettingsView : UserControl
         MusicDesc.Text = isAr
             ? "تبدأ الموسيقى المضمّنة تلقائياً مع تشغيل NITRO TAC. استخدم إيقاف/تشغيل وأزرار الصوت للتحكم بها، ويُحفظ اختيارك تلقائياً."
             : "Bundled music starts automatically with NITRO TAC. Use Stop/Play and the volume buttons to control it; your choice is saved.";
-        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 3)));
+        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 2, 0)));
         VersionText.Text = isAr ? $"الإصدار المثبت: {current}" : $"Installed version: {current}";
         UpdateStatusText.Text = isAr ? "لم يتم التحقق بعد." : "Not checked yet.";
 
@@ -122,12 +121,6 @@ public partial class SettingsView : UserControl
         if (App.State.Settings.Language == next) return;
         App.State.Settings.Language = next;
         App.State.SaveSettings();
-    }
-
-    private void OnOpenGuide(object sender, RoutedEventArgs e)
-    {
-        var win = new GuideWindow { Owner = Window.GetWindow(this) };
-        win.ShowDialog();
     }
 
     private void OnOpenQuickStart(object sender, RoutedEventArgs e)
@@ -261,7 +254,7 @@ public partial class SettingsView : UserControl
         var isAr = state.L.IsRtl;
         CheckUpdateBtn.IsEnabled = false;
         UpdateStatusText.Text = isAr ? "جارٍ التحقق من GitHub Releases..." : "Checking GitHub Releases...";
-        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 3));
+        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 2, 0));
         var result = await UpdateService.CheckForUpdateAsync(current);
         if (!result.Success)
         {

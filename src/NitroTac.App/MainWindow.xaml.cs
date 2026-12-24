@@ -1,7 +1,9 @@
 ﻿using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using NitroTac.App.Views;
@@ -42,6 +44,11 @@ public partial class MainWindow : Window
         StartScanLineAnimations();
 
         Loaded += (_, _) => CheckPendingSessionRecovery();
+        SourceInitialized += (_, _) =>
+        {
+            var source = (HwndSource)PresentationSource.FromVisual(this)!;
+            source.AddHook(MaximizeBoundsHook);
+        };
         StateChanged += (_, _) =>
         {
             MaxBtn.Content = WindowState == WindowState.Maximized ? "❐" : "☐";
@@ -377,6 +384,73 @@ public partial class MainWindow : Window
 
     private void OnMaximizeRestore(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    // WindowStyle=None bypasses the default maximize bounds, letting the window slide under the
+    // taskbar and off the monitor edges. Constrain maximization to the current monitor's work area.
+    private static IntPtr MaximizeBoundsHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        if (msg != WM_GETMINMAXINFO) return IntPtr.Zero;
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+        if (GetMonitorInfo(monitor, ref info))
+        {
+            var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            var work = info.rcWork;
+            var screen = info.rcMonitor;
+            mmi.ptMaxPosition.X = work.Left - screen.Left;
+            mmi.ptMaxPosition.Y = work.Top - screen.Top;
+            mmi.ptMaxSize.X = work.Right - work.Left;
+            mmi.ptMaxSize.Y = work.Bottom - work.Top;
+            Marshal.StructureToPtr(mmi, lParam, true);
+            handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     private void OnHideToTray(object sender, RoutedEventArgs e) => HideToTray();
 

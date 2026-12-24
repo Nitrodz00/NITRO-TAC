@@ -1,5 +1,5 @@
 using System.IO;
-using System.Windows.Media;
+using System.Runtime.InteropServices;
 using NitroTac.Core.Models;
 
 namespace NitroTac.App.Services;
@@ -8,11 +8,12 @@ public sealed class MusicPlayerService : IDisposable
 {
     public const string RelativeTrackPath = @"Assets\Audio\pubg-theme.mp3";
 
-    private readonly MediaPlayer _player = new();
+    private const int MciVolumeMax = 1000;
     private readonly string _trackPath;
+    private readonly string _alias = "nitrotac_music_" + Guid.NewGuid().ToString("N")[..10];
     private bool _enabled;
+    private bool _opened;
     private double _volume;
-    private bool _started;
     private bool _disposed;
 
     public string TrackPath => _trackPath;
@@ -23,34 +24,15 @@ public sealed class MusicPlayerService : IDisposable
 
     public event Action? StateChanged;
 
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int mciSendString(string command, System.Text.StringBuilder? returnValue, int returnLength, IntPtr hwnd);
+
     public MusicPlayerService(bool enabled, double volume, string? baseDirectory = null)
     {
         _trackPath = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, RelativeTrackPath);
         TrackAvailable = File.Exists(_trackPath);
         _volume = MusicSettings.ClampVolume(volume);
         _enabled = enabled;
-        _player.Volume = _volume;
-        _player.MediaEnded += (_, _) =>
-        {
-            if (!_enabled || _disposed || !TrackAvailable) return;
-            try
-            {
-                _player.Position = TimeSpan.Zero;
-                _player.Play();
-                IsPlaying = true;
-            }
-            catch
-            {
-                IsPlaying = false;
-            }
-            StateChanged?.Invoke();
-        };
-        _player.MediaFailed += (_, _) =>
-        {
-            IsPlaying = false;
-            _started = false;
-            StateChanged?.Invoke();
-        };
     }
 
     public void StartIfEnabled()
@@ -73,7 +55,7 @@ public sealed class MusicPlayerService : IDisposable
     {
         _volume = MusicSettings.ClampVolume(volume);
         if (_disposed) return;
-        _player.Volume = _volume;
+        ApplyVolume();
         StateChanged?.Invoke();
     }
 
@@ -88,14 +70,18 @@ public sealed class MusicPlayerService : IDisposable
         }
         try
         {
-            if (!_started)
+            if (!_opened)
             {
-                _player.Open(new Uri(_trackPath, UriKind.Absolute));
-                _player.Volume = _volume;
-                _started = true;
+                // Windows MCI MPEGVideo playback works even when Windows Media Player is not installed.
+                if (MciSend($"open \"{_trackPath}\" type mpegvideo alias {_alias}") != 0)
+                {
+                    IsPlaying = false;
+                    return;
+                }
+                _opened = true;
             }
-            _player.Play();
-            IsPlaying = true;
+            ApplyVolume();
+            IsPlaying = MciSend($"play {_alias} from 0 repeat") == 0;
         }
         catch
         {
@@ -105,8 +91,28 @@ public sealed class MusicPlayerService : IDisposable
 
     private void StopCore()
     {
-        try { _player.Stop(); } catch { }
+        if (_opened)
+            MciSend($"stop {_alias}");
         IsPlaying = false;
+    }
+
+    private void ApplyVolume()
+    {
+        if (!_opened) return;
+        var level = (int)Math.Round(Math.Clamp(_volume, 0, 1) * MciVolumeMax);
+        MciSend($"setaudio {_alias} volume to {level}");
+    }
+
+    private static int MciSend(string command)
+    {
+        try
+        {
+            return mciSendString(command, null, 0, IntPtr.Zero);
+        }
+        catch
+        {
+            return -1;
+        }
     }
 
     public void Dispose()
@@ -114,12 +120,12 @@ public sealed class MusicPlayerService : IDisposable
         if (_disposed) return;
         _disposed = true;
         _enabled = false;
-        try
+        if (_opened)
         {
-            _player.Stop();
-            _player.Close();
+            MciSend($"stop {_alias}");
+            MciSend($"close {_alias}");
+            _opened = false;
         }
-        catch { }
         IsPlaying = false;
     }
 }

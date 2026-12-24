@@ -55,7 +55,7 @@
                         <TextBlock x:Name="TitleText" Text="UPDATE REQUIRED" FontSize="23" FontWeight="Bold"
                                    Foreground="{StaticResource GoldBrush}" FlowDirection="LeftToRight"
                                    HorizontalAlignment="Left"/>
-                        <TextBlock x:Name="SubTitleText" Text="NITRO TAC 3.1.0 is available" FontSize="15" FontWeight="SemiBold"
+                        <TextBlock x:Name="SubTitleText" Text="NITRO TAC 3.2.0 is available" FontSize="15" FontWeight="SemiBold"
                                    Foreground="{StaticResource TextBrush}" Margin="0,2,0,3" TextWrapping="Wrap"/>
                         <TextBlock x:Name="SubText" Text="Install the latest version to continue using NITRO TAC."
                                    Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,9" TextWrapping="Wrap"/>
@@ -114,7 +114,7 @@
                                     <TextBlock Grid.Column="1" Text="→" FontSize="16" Foreground="{StaticResource GoldBrush}" VerticalAlignment="Center" Margin="8,10,8,0" FlowDirection="LeftToRight"/>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock x:Name="LatestLabel" Text="NEW" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock x:Name="LatestVersionText" Text="3.1.0" FontSize="17" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                                        <TextBlock x:Name="LatestVersionText" Text="3.2.0" FontSize="17" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>

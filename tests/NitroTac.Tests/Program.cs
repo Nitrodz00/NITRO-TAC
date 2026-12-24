@@ -2006,6 +2006,75 @@ try
         Assert(!r3.Success && r3.Error.Contains("invalid", StringComparison.OrdinalIgnoreCase), "Non-EXE installer must fail: " + r3.Error);
     });
 
+    Check("UpdateService parses incremental patch assets and matches the base version", () =>
+    {
+        var json = """
+        {"tag_name":"v3.2.0","body":"notes","assets":[{"name":"NITRO_TAC_3.2.0_Setup.exe","browser_download_url":"https://example.test/setup.exe","size":59000000},{"name":"NITRO_TAC_3.1.3_to_3.2.0_patch.zip","browser_download_url":"https://example.test/patch.zip","size":512000},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums","size":200}]}
+        """;
+        var release = UpdateService.ParseLatestRelease(json);
+        Assert(release != null && release.Patches.Count == 1, "Patch asset must be parsed");
+        var patch = release!.FindPatchFor(new Version(3, 1, 3));
+        Assert(patch != null && patch.Asset.Name == "NITRO_TAC_3.1.3_to_3.2.0_patch.zip" && patch.Asset.Size == 512000,
+            "Patch must match base version 3.1.3");
+        Assert(patch!.TargetVersion == new Version(3, 2, 0, 0), "Patch target version mismatch");
+        Assert(release.FindPatchFor(new Version(3, 0, 1)) == null, "Patch must not apply to an older base version");
+        Assert(release.FindPatchFor(new Version(3, 2, 0)) == null, "Patch must not apply to the target version");
+    });
+
+    Check("UpdateService.DownloadPatchAsync refuses unverifiable patches before any network call", () =>
+    {
+        var patchAsset = new UpdateAsset("NITRO_TAC_3.1.3_to_3.2.0_patch.zip", "https://example.test/patch.zip", 123);
+        var noSums = new UpdateReleaseInfo();
+        var r1 = UpdateService.DownloadPatchAsync(noSums, patchAsset, Path.Combine(tempRoot, "patchdl1")).GetAwaiter().GetResult();
+        Assert(!r1.Success && r1.Error.Contains("SHA256SUMS", StringComparison.OrdinalIgnoreCase), "Missing checksums must fail: " + r1.Error);
+
+        var withSums = new UpdateReleaseInfo { Checksums = new UpdateAsset("SHA256SUMS.txt", "https://example.test/sums", 1) };
+        var badName = new UpdateAsset("malware.exe", "https://example.test/x.exe", 1);
+        var r2 = UpdateService.DownloadPatchAsync(withSums, badName, Path.Combine(tempRoot, "patchdl2")).GetAwaiter().GetResult();
+        Assert(!r2.Success && r2.Error.Contains("invalid", StringComparison.OrdinalIgnoreCase), "Non-ZIP patch must fail: " + r2.Error);
+    });
+
+    Check("DeltaUpdateService validates patch manifest, hashes and paths safely", () =>
+    {
+        var patchRoot = Path.Combine(tempRoot, "patchcase");
+        var srcDir = Path.Combine(patchRoot, "src");
+        Directory.CreateDirectory(Path.Combine(srcDir, "Assets"));
+        var payload = "new-content"u8.ToArray();
+        File.WriteAllBytes(Path.Combine(srcDir, "Assets", "note.txt"), payload);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+        var manifest = $$"""
+        {"format":1,"version":"3.2.0","baseVersion":"3.1.3","files":[{"path":"Assets/note.txt","sha256":"{{hash}}","size":{{payload.Length}}}],"removed":["old.dll"]}
+        """;
+        File.WriteAllText(Path.Combine(srcDir, DeltaUpdateService.ManifestFileName), manifest);
+        var zip = Path.Combine(patchRoot, "patch.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(srcDir, zip);
+
+        var staging = Path.Combine(patchRoot, "staging");
+        Assert(DeltaUpdateService.TryPreparePatch(zip, staging, new Version(3, 1, 3), new Version(3, 2, 0), out var prepared, out var error),
+            "Valid patch must prepare: " + error);
+        Assert(prepared != null && prepared.Files.Count == 1 && prepared.Files[0] == "Assets/note.txt", "Patch file list mismatch");
+        Assert(prepared!.RemovedFiles.Count == 1 && prepared.RemovedFiles[0] == "old.dll", "Patch removed list mismatch");
+        Assert(!DeltaUpdateService.TryPreparePatch(zip, Path.Combine(patchRoot, "staging2"), new Version(3, 0, 1), new Version(3, 2, 0), out _, out var baseError),
+            "Mismatched base version must fail");
+        Assert(baseError.Contains("base version", StringComparison.OrdinalIgnoreCase), "Base version error expected: " + baseError);
+
+        var traversalZip = Path.Combine(patchRoot, "traversal.zip");
+        using (var fs = new FileStream(traversalZip, FileMode.Create))
+        using (var archive = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("../evil.txt");
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write("x");
+        }
+        Assert(!DeltaUpdateService.TryPreparePatch(traversalZip, Path.Combine(patchRoot, "staging3"), new Version(3, 1, 3), new Version(3, 2, 0), out _, out var unsafeError),
+            "Zip slip entry must be rejected");
+        Assert(unsafeError.Contains("unsafe path", StringComparison.OrdinalIgnoreCase), "Unsafe path error expected: " + unsafeError);
+
+        var script = DeltaUpdateService.BuildApplyScript(prepared, Path.Combine(patchRoot, "install'dir"), 1234, Path.Combine(patchRoot, "apply.log"));
+        Assert(script.Contains("install''dir'") && script.Contains("Assets\\note.txt") && script.Contains("$waitPid = 1234"),
+            "Apply script must quote paths and wait for the app process");
+    });
+
     Check("MusicSettings clamps volume, steps by 10 percent and enables playback by default", () =>
     {
         var defaults = new AppSettings();
