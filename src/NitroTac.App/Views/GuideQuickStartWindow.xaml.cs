@@ -31,9 +31,9 @@ public partial class GuideQuickStartWindow : Window
         var rtl = App.State.L.IsRtl;
         FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
-        Title = "NITRO TAC 3.1.1 — GUIDE QUICK START";
+        Title = "NITRO TAC 3.1.2 — GUIDE QUICK START";
         TitleText.Text = "GUIDE QUICK START";
-        SubTitleText.Text = rtl ? "مرحباً بك في NITRO TAC 3.1.1" : "Welcome to NITRO TAC 3.1.1";
+        SubTitleText.Text = rtl ? "مرحباً بك في NITRO TAC 3.1.2" : "Welcome to NITRO TAC 3.1.2";
         SubText.Text = rtl
             ? "دليل الإعداد الأول — اقرأه قبل تطبيق أول ملف."
             : "Your first-run setup guide — read this before applying your first profile.";
@@ -63,7 +63,7 @@ public partial class GuideQuickStartWindow : Window
 
         SideHost.Children.Add(new TextBlock
         {
-            Text = rtl ? "مرحباً بك في NITRO TAC 3.1.1" : "Welcome to NITRO TAC 3.1.1",
+            Text = rtl ? "مرحباً بك في NITRO TAC 3.1.2" : "Welcome to NITRO TAC 3.1.2",
             FontSize = 19.5,
             FontWeight = FontWeights.Bold,
             Foreground = accent,

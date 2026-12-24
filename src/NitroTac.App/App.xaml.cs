@@ -71,7 +71,7 @@ public partial class App : Application
         Task<UpdateCheckResult>? updateCheckTask = null;
         if (!startInTray && !skipUpdateCheck)
         {
-            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 1, 0));
+            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 2, 0));
             updateCheckTask = UpdateService.CheckForUpdateAsync(currentVersion);
         }
 

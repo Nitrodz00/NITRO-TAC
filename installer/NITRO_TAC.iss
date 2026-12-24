@@ -1,12 +1,12 @@
 #define MyAppName "NITRO TAC"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.1.1"
+  #define MyAppVersion "3.1.2"
 #endif
 #ifndef MyAppShortVersion
-  #define MyAppShortVersion "3.1.1"
+  #define MyAppShortVersion "3.1.2"
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "3.1.1.0"
+  #define MyAppVersion4 "3.1.2.0"
 #endif
 #ifndef MyPrivilegesRequired
   #define MyPrivilegesRequired "admin"
@@ -70,6 +70,8 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\Assets\app-icon.ico"; Comment: "{#MyAppName} {#MyAppShortVersion} — GameLoop Optimization Center"
 
 [Run]
-; Runs automatically after a successful interactive install. Setup is elevated, so the app starts elevated;
-; the app manifest requests Administrator for every later launch from the shortcut.
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait skipifsilent
+; Launch through ShellExecuteEx with the "runas" verb instead of CreateProcess. Setup can run
+; non-elevated during per-user maintenance (for example when an older current-user install is
+; present), and CreateProcess of the requireAdministrator NitroTac.exe then fails with error 740.
+; "runas" handles elevation through the normal UAC prompt in both interactive and silent setups.
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait shellexec; Verb: "runas"
