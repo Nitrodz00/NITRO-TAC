@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Win32;
 
 namespace NitroTac.Core.Services;
@@ -12,6 +13,17 @@ public sealed class GameLoopInstallInfo
     public string? UiCacheFolder { get; init; }
     public bool HasRegistryKey { get; init; }
     public string DetectionSource { get; init; } = "Not found";
+
+    /// <summary>Product version read from the detected GameLoop executables (e.g. "7.0.209.0"), or null when unreadable.</summary>
+    public string? Version { get; init; }
+
+    /// <summary>
+    /// True for TAC / GLABox build families (GameLoop 7.0.19.x-style headless builds whose backend is
+    /// GLABoxHeadless.exe / GLABoxSVC.exe). These keep the emulator layer alive in the background and
+    /// can flush stale values into Configs.db-wal after external writes, so the pre-write process gate
+    /// must run before any Configs.db write.
+    /// </summary>
+    public bool IsTacGlaBoxFamily { get; init; }
 }
 
 public sealed class GameLoopDetector
@@ -350,6 +362,11 @@ public sealed class GameLoopDetector
         }
 
         var detected = launcher != null || appMarket != null || emulator != null;
+        var version = TryReadExeVersion(emulator) ?? TryReadExeVersion(appMarket) ?? TryReadExeVersion(launcher);
+        var isTac = File.Exists(Path.Combine(root, "GLABoxHeadless.exe")) ||
+                    File.Exists(Path.Combine(root, "GLABoxSVC.exe")) ||
+                    (parentDir != null && (File.Exists(Path.Combine(parentDir, "GLABoxHeadless.exe")) ||
+                                           File.Exists(Path.Combine(parentDir, "GLABoxSVC.exe"))));
         var cacheDir = Path.Combine(root, "UI", "ShaderCache");
         if (!Directory.Exists(cacheDir)) cacheDir = Path.Combine(root, "logs");
         if (!Directory.Exists(cacheDir)) cacheDir = Path.Combine(root, "UI", "Temp");
@@ -363,7 +380,29 @@ public sealed class GameLoopDetector
             EmulatorExe = emulator,
             UiCacheFolder = detected && Directory.Exists(cacheDir) ? cacheDir : null,
             HasRegistryKey = HasUserRegistryKey(),
-            DetectionSource = detected ? source : "Not detected (safe preview mode active)"
+            DetectionSource = detected ? source : "Not detected (safe preview mode active)",
+            Version = detected ? version : null,
+            IsTacGlaBoxFamily = detected && isTac
         };
+    }
+
+    /// <summary>Reads the product/file version stamped into a GameLoop executable (null when unreadable or unversioned).</summary>
+    private static string? TryReadExeVersion(string? exePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return null;
+            var info = FileVersionInfo.GetVersionInfo(exePath);
+            var version = string.IsNullOrWhiteSpace(info.ProductVersion)
+                ? info.FileVersion
+                : info.ProductVersion;
+            if (string.IsNullOrWhiteSpace(version)) return null;
+            var cleaned = version.Trim();
+            return cleaned == "0.0.0.0" || cleaned == "0.0" ? null : cleaned;
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

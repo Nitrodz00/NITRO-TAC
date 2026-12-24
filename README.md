@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="104" alt="NITRO TAC app icon">
 </p>
 
-<h1 align="center">NITRO TAC 3.3.1</h1>
+<h1 align="center">NITRO TAC 3.3.2</h1>
 
 <p align="center">
   <strong>Open-source, clean-room, free &amp; subscription-free GameLoop performance optimizer<br>
@@ -14,14 +14,14 @@
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-0078D6?style=flat-square">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square">
   <img alt="UI: WPF" src="https://img.shields.io/badge/UI-WPF-00A86B?style=flat-square">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.1"><img alt="Version 3.3.1" src="https://img.shields.io/badge/version-3.3.1-00FF38?style=flat-square"></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.3.1"><img alt="Version 3.3.1" src="https://img.shields.io/badge/version-3.3.2-00FF38?style=flat-square"></a>
   <img alt="Tests: 100 passed, 0 failed" src="https://img.shields.io/badge/tests-100%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
   <img alt="Free and subscription-free" src="https://img.shields.io/badge/pricing-subscription--free-FFC400?style=flat-square">
   <img alt="No ads and no telemetry" src="https://img.shields.io/badge/ads%20%26%20telemetry-none-143E35?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.1/NITRO_TAC_3.3.1_Setup.exe"><strong>Download NITRO TAC 3.3.1 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v3.3.1/NITRO_TAC_3.3.1_Setup.exe"><strong>Download NITRO TAC 3.3.2 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release and incremental patches</a>
 </p>
@@ -61,7 +61,7 @@
 
 ## Overview
 
-**NITRO TAC 3.3.1** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
+**NITRO TAC 3.3.2** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
 
 The application is organized around **9 screens** and a single bottom-bar **Apply optimization** pipeline. It keeps **GameLoop emulator settings** and **PUBG in-game targets** strictly separate, verifies configuration writes with read-back checks, and states clearly what each layer can and cannot prove.
 

@@ -576,6 +576,14 @@ public sealed class GameLoopKeymapProfileService
                 "GameLoop Configs.db not found — profile saved locally only.", pinCount);
         }
 
+        // MEDIUM-02 schema gate: refuse keymap-profile writes into an unknown/foreign Configs.db generation.
+        var schema = new GameLoopConfigsDbService(_dbPath).PreflightSchemaCheck(requireKeymapTables: true);
+        if (!schema.Ok)
+        {
+            DiagnosticLogger.Log("KeymapProfile", schema.Error);
+            return new KeymapProfileApplyResult(false, false, false, solutionId, solutionName, schema.Error, pinCount);
+        }
+
         var aspectId = profile.GameLoopAspectId;
         var aspectRequested = aspectId != null;
         var (aspectInt, userSelectAspect) = aspectRequested
@@ -584,9 +592,7 @@ public sealed class GameLoopKeymapProfileService
 
         try
         {
-            var bak = _dbPath + ".nitrotac.bak";
-            if (!File.Exists(bak))
-                File.Copy(_dbPath, bak, overwrite: false);
+            new GameLoopConfigsDbService(_dbPath).SnapshotSafetyBackup();
 
             using var conn = GameLoopKeymapImportService.OpenReadWrite(_dbPath);
 
@@ -690,6 +696,7 @@ public sealed class GameLoopKeymapProfileService
         }
         catch (Exception ex)
         {
+            DiagnosticLogger.Log("KeymapProfile", ex.Message);
             return new KeymapProfileApplyResult(false, false, false, solutionId, solutionName,
                 $"Profile apply failed (close GameLoop first if it is running): {ex.Message}", pinCount);
         }

@@ -122,6 +122,14 @@ public static class GameLoopKeymapImportService
                 "GameLoop Configs.db not found — install/open GameLoop once first.", solutionId, solutionName, 0);
         }
 
+        // MEDIUM-02 schema gate: refuse keymap writes into an unknown/foreign Configs.db generation.
+        var schema = new GameLoopConfigsDbService(dbPath).PreflightSchemaCheck(requireKeymapTables: true);
+        if (!schema.Ok)
+        {
+            DiagnosticLogger.Log("KeymapImport", schema.Error);
+            return new KeymapImportResult(false, schema.Error, solutionId, solutionName, 0);
+        }
+
         try
         {
             var bak = dbPath + ".nitrotac.bak";
@@ -211,6 +219,7 @@ public static class GameLoopKeymapImportService
         }
         catch (Exception ex)
         {
+            DiagnosticLogger.Log("KeymapImport", ex.Message);
             return new KeymapImportResult(false,
                 $"Keymap import failed (close GameLoop first if it is running): {ex.Message}",
                 solutionId, solutionName, 0);
@@ -290,10 +299,22 @@ public static class GameLoopKeymapImportService
         {
             DataSource = dbPath,
             Mode = SqliteOpenMode.ReadWrite,
-            DefaultTimeout = 5
+            // 15 s busy timeout: a transient GameLoop writer (TAC/GLABox backend) is retried, not raced.
+            DefaultTimeout = 15
         }.ToString();
         var conn = new SqliteConnection(cs);
         conn.Open();
+        // Truncate any stale WAL so this write phase starts from the committed main database.
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            cmd.ExecuteNonQuery();
+        }
+        catch
+        {
+            // Best-effort; a failed checkpoint must not block keymap import.
+        }
         return conn;
     }
 

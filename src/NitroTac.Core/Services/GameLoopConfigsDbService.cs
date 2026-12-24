@@ -9,6 +9,20 @@ public sealed class GameLoopConfigsDbService
     public const string PubgProfileKey = "gameloop.game_display.profile.pubgm_global";
     public const string PubgLocalConfigKey = "androws.com.tencent.ig.local_user_config";
 
+    /// <summary>Core table that must exist for any display write (MEDIUM-02 pre-flight schema gate).</summary>
+    public const string CoreTableConfigs = "configs";
+    /// <summary>Tables required only for smart-keymap activation.</summary>
+    public const string KeymapTableOfficial = "key_map_configs_cache_official";
+    public const string KeymapTableAux = "key_map_aux_setting";
+
+    /// <summary>WAL checkpoint + busy timeout so a concurrent GameLoop writer is detected, not raced.</summary>
+    private const int ConnectionBusyTimeoutSeconds = 15;
+
+    /// <summary>Number of timestamped rotating safety backups kept next to Configs.db (LOW-03).</summary>
+    public const int RotatingBackupPoolSize = 3;
+    private const string RotatingBackupPrefix = ".nitrotac.";
+    private const string RotatingBackupSuffix = ".bak";
+
     public static string DefaultDbPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Tencent", "GameLoop", "db", "Configs.db");
@@ -23,6 +37,66 @@ public sealed class GameLoopConfigsDbService
     public bool Exists => File.Exists(_dbPath);
 
     /// <summary>
+    /// Pre-flight schema validation (MEDIUM-02): the core "configs" table with a writable "value"
+    /// column must exist; keymap operations additionally need the two key_map tables. Missing core
+    /// schema means an unknown GameLoop generation: the write is refused with an explicit diagnostic
+    /// instead of a generic exception, and GameLoop's own triggers/extra tables are tolerated.
+    /// </summary>
+    public PreflightResult PreflightSchemaCheck(bool requireKeymapTables = false)
+    {
+        if (!Exists)
+            return PreflightResult.Fail("Configs.db not found.");
+        try
+        {
+            using var conn = OpenReadOnlyConnection();
+            var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table','trigger')";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    tables.Add(reader.GetString(0));
+            }
+            if (!tables.Contains(CoreTableConfigs))
+                return PreflightResult.Fail(
+                    "Configs.db schema is missing the core 'configs' table (unknown GameLoop generation) — write refused.");
+            if (requireKeymapTables && (!tables.Contains(KeymapTableOfficial) || !tables.Contains(KeymapTableAux)))
+                return PreflightResult.Fail(
+                    "Configs.db is missing key_map tables — smart keymap activation not available for this GameLoop build.");
+
+            // The core table must expose the JSON payload column we upsert.
+            using var info = conn.CreateCommand();
+            info.CommandText = $"PRAGMA table_info({CoreTableConfigs})";
+            bool hasValue = false;
+            using (var reader = info.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    if (string.Equals(reader.GetString(1), "value", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasValue = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasValue)
+                return PreflightResult.Fail(
+                    "Configs.db 'configs' table has no 'value' column — unknown GameLoop schema, write refused.");
+            return PreflightResult.Ok(tables.Count);
+        }
+        catch (Exception ex)
+        {
+            return PreflightResult.Fail($"Schema pre-flight check failed: {ex.Message}");
+        }
+    }
+
+    public sealed record PreflightResult(bool Ok, string Error, int TableCount)
+    {
+        internal static PreflightResult Ok(int tables) => new(true, string.Empty, tables);
+        internal static PreflightResult Fail(string error) => new(false, error, 0);
+    }
+
+    /// <summary>
     /// Updates GameLoop 7.x Configs.db selectively (only when values differ),
     /// preserves original keymapping tables/settings untouched, and verifies written values.
     /// Target render size comes from the explicit Quality gear (4K/2K/…) or base resolution,
@@ -32,6 +106,22 @@ public sealed class GameLoopConfigsDbService
     /// Aspect is only written when <paramref name="applyAspect"/> is true.
     /// </summary>
     public bool ApplyDisplaySettings(DisplayProfile profile, out string statusNote, bool applyAspect = true, double? canvasAspect = null)
+        => ApplyDisplaySettings(profile, out statusNote, applyAspect, canvasAspect, enforceWriteGate: false);
+
+    /// <summary>
+    /// Same as <see cref="ApplyDisplaySettings(DisplayProfile, out string, bool, double?)"/> but when
+    /// <paramref name="enforceWriteGate"/> is set it first runs the atomic process + WAL lock gate
+    /// (GameLoopWriteGuard) and the pre-flight schema check, refusing to write when GameLoop is still
+    /// live or the schema is unknown. This is the 7.0.19.x / TAC overwrite protection: the TAC backend
+    /// (GLABoxHeadless/QMEmulatorService) must be fully closed before Configs.db is written, or it will
+    /// flush stale values back over this write via Configs.db-wal seconds later.
+    /// </summary>
+    public bool ApplyDisplaySettings(
+        DisplayProfile profile,
+        out string statusNote,
+        bool applyAspect = true,
+        double? canvasAspect = null,
+        bool enforceWriteGate = true)
     {
         if (!Exists)
         {
@@ -39,21 +129,48 @@ public sealed class GameLoopConfigsDbService
             return false;
         }
 
+        if (enforceWriteGate)
+        {
+            var gate = GameLoopWriteGuard.EnsureReadyForDbWrite(_dbPath, closeIfRunning: true);
+            if (!gate.Ready)
+            {
+                statusNote = gate.Note;
+                DiagnosticLogger.Log("Configs.db", "Write gate blocked: " + statusNote);
+                return false;
+            }
+        }
+
+        var schema = PreflightSchemaCheck();
+        if (!schema.Ok)
+        {
+            statusNote = schema.Error + " Update GameLoop or verify the installation, then retry.";
+            DiagnosticLogger.Log("Configs.db", "Schema gate blocked: " + schema.Error);
+            return false;
+        }
+
         try
         {
-            CreateSafetyBackupIfMissing();
-            using var conn = OpenConnection();
-            using var tx = conn.BeginTransaction();
+            CreateSafetyBackup();
+
+            // Hoist the write targets so they can be re-verified on an independent read-only connection
+            // after the writer is disposed.
+            int targetClarity, targetWidth, targetHeight, targetAspect, userSelectAspect, pubgResolution;
+            int? renderQuality;
             bool anyUpdated = false;
 
-            var width = profile.Width;
-            var height = profile.Height;
-            var targetClarity = GameLoopDisplayMapping.ClarityForProfile(profile.ClarityGear, width, height);
-            var aspect = canvasAspect ?? GameLoopDisplayMapping.AspectRatioFor(profile.IpadViewMode);
-            var (targetWidth, targetHeight) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, width, height, aspect);
-            var (targetAspect, userSelectAspect) = GameLoopDisplayMapping.AspectFor(profile.IpadViewMode);
-            var renderQuality = GameLoopDisplayMapping.PubgRenderQuality(profile.Quality);
-            var pubgResolution = GameLoopDisplayMapping.PubgResolutionFor(targetWidth, targetHeight);
+            using (var conn = OpenConnection())
+            {
+                Checkpoint(conn);
+                using var tx = conn.BeginTransaction();
+
+                var width = profile.Width;
+                var height = profile.Height;
+                targetClarity = GameLoopDisplayMapping.ClarityForProfile(profile.ClarityGear, width, height);
+                var aspect = canvasAspect ?? GameLoopDisplayMapping.AspectRatioFor(profile.IpadViewMode);
+                (targetWidth, targetHeight) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, width, height, aspect);
+                (targetAspect, userSelectAspect) = GameLoopDisplayMapping.AspectFor(profile.IpadViewMode);
+                renderQuality = GameLoopDisplayMapping.PubgRenderQuality(profile.Quality);
+                pubgResolution = GameLoopDisplayMapping.PubgResolutionFor(targetWidth, targetHeight);
 
             // 1. Update per-game local_user_config for PUBG Mobile (com.tencent.ig)
             var raw = ReadConfigValue(conn, PubgLocalConfigKey);
@@ -168,11 +285,17 @@ public sealed class GameLoopConfigsDbService
 
             tx.Commit();
 
-            // 5. Verify written values actually persisted in SQLite (parse JSON, no substring guesses)
-            var verifiedRaw = ReadConfigValue(conn, PubgLocalConfigKey);
+            // Truncate the WAL into the main file so a later GameLoop writer starts from our committed state.
+            Checkpoint(conn);
+            } // writer disposed: WAL truncated and handles released before independent verification
+
+            // 5. Verify written values on an INDEPENDENT read-only connection (after the writer phase is
+            //    closed) — parsing the JSON, never substring guesses.
+            using var verifyConn = OpenReadOnlyConnection();
+            var verifiedRaw = ReadConfigValue(verifyConn, PubgLocalConfigKey);
             var localVerified = VerifyLocalUserConfig(verifiedRaw, targetWidth, targetHeight,
                 profile.MatchFps, targetClarity, targetAspect, userSelectAspect, applyAspect);
-            var verifiedPubgRaw = ReadConfigValue(conn, PubgProfileKey);
+            var verifiedPubgRaw = ReadConfigValue(verifyConn, PubgProfileKey);
             var pubgVerified = VerifyPubgProfile(verifiedPubgRaw, pubgResolution, renderQuality);
 
             var resLabel = $"{targetWidth}×{targetHeight} ({GameLoopDisplayMapping.ClarityGearLabel(profile.ClarityGear, width, height)})";
@@ -203,6 +326,7 @@ public sealed class GameLoopConfigsDbService
         catch (Exception ex)
         {
             statusNote = $"Configs.db update skipped (close GameLoop first if locked): {ex.Message}";
+            DiagnosticLogger.Log("Configs.db", statusNote);
             return false;
         }
     }
@@ -215,10 +339,19 @@ public sealed class GameLoopConfigsDbService
             return false;
         }
 
+        var keymapSchema = PreflightSchemaCheck(requireKeymapTables: true);
+        if (!keymapSchema.Ok)
+        {
+            statusNote = keymapSchema.Error;
+            DiagnosticLogger.Log("Configs.db", "Smart keymap aborted: " + statusNote);
+            return false;
+        }
+
         try
         {
-            CreateSafetyBackupIfMissing();
+            CreateSafetyBackup();
             using var conn = OpenConnection();
+            Checkpoint(conn);
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "UPDATE key_map_configs_cache_official SET value0 = '5' WHERE key = 'lastmodeid.unlogin.com.tencent.ig'";
@@ -244,6 +377,7 @@ public sealed class GameLoopConfigsDbService
         catch (Exception ex)
         {
             statusNote = $"Smart keymap activation skipped: {ex.Message}";
+            DiagnosticLogger.Log("Configs.db", statusNote);
             return false;
         }
     }
@@ -258,8 +392,9 @@ public sealed class GameLoopConfigsDbService
 
         try
         {
-            CreateSafetyBackupIfMissing();
+            CreateSafetyBackup();
             using var conn = OpenConnection();
+            Checkpoint(conn);
             using var tx = conn.BeginTransaction();
 
             var raw = ReadConfigValue(conn, "androws.com.tencent.ig.guest_config");
@@ -283,6 +418,7 @@ public sealed class GameLoopConfigsDbService
             if (!VerifyDeviceProfile(verified, model, manufacturer))
             {
                 statusNote = "Configs.db device write could not be verified (close GameLoop and retry).";
+                DiagnosticLogger.Log("Configs.db", statusNote);
                 return false;
             }
             statusNote = $"Verified Configs.db device ({manufacturer} {model}).";
@@ -291,28 +427,96 @@ public sealed class GameLoopConfigsDbService
         catch (Exception ex)
         {
             statusNote = $"Configs.db device sync skipped: {ex.Message}";
+            DiagnosticLogger.Log("Configs.db", statusNote);
             return false;
         }
     }
 
-    private void CreateSafetyBackupIfMissing()
+    /// <summary>
+    /// Rotating timestamped safety pool (LOW-03): before each write phase the database is snapshotted
+    /// to .nitrotac.yyyyMMdd_HHmmss.bak next to it, keeping only the newest RotatingBackupPoolSize
+    /// snapshots. The legacy .nitrotac.bak is also maintained for older tooling that looks for it.
+    /// </summary>
+    private void CreateSafetyBackup()
     {
-        var bak = _dbPath + ".nitrotac.bak";
-        if (!File.Exists(bak))
-            File.Copy(_dbPath, bak, overwrite: false);
+        try
+        {
+            var dir = Path.GetDirectoryName(_dbPath);
+            if (string.IsNullOrEmpty(dir)) return;
+            var fresh = Path.Combine(dir, RotatingBackupPrefix + DateTime.Now.ToString("yyyyMMdd_HHmmss") + RotatingBackupSuffix);
+            File.Copy(_dbPath, fresh, overwrite: true);
+
+            var legacy = _dbPath + ".nitrotac.bak";
+            if (!File.Exists(legacy))
+                File.Copy(_dbPath, legacy, overwrite: false);
+
+            PruneRotatingBackups();
+        }
+        catch
+        {
+            // A failed snapshot must never block the write itself (the database remains the source).
+        }
     }
 
+    /// <summary>Prunes the rotating pool so at most <see cref="RotatingBackupPoolSize"/> timestamped snapshots survive.</summary>
+    public static void PruneRotatingBackups(string dbPath)
+    {
+        var dir = Path.GetDirectoryName(dbPath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+        var candidates = Directory.EnumerateFiles(dir, "*.bak")
+            .Where(f => f.StartsWith(RotatingBackupPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        f.EndsWith(RotatingBackupSuffix, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(File.GetLastWriteTimeUtc)
+            .ToList();
+        var excess = candidates.Count - RotatingBackupPoolSize;
+        for (int i = 0; i < excess; i++)
+        {
+            try { File.Delete(candidates[i]); } catch { }
+        }
+    }
+
+    private void PruneRotatingBackups() => PruneRotatingBackups(_dbPath);
+
+    /// <summary>Read-write connection with a 15 s busy timeout so a transient GameLoop writer is retried, not raced.</summary>
     private SqliteConnection OpenConnection()
     {
         var cs = new SqliteConnectionStringBuilder
         {
             DataSource = _dbPath,
             Mode = SqliteOpenMode.ReadWrite,
-            DefaultTimeout = 3
+            DefaultTimeout = ConnectionBusyTimeoutSeconds
         }.ToString();
         var conn = new SqliteConnection(cs);
         conn.Open();
         return conn;
+    }
+
+    private SqliteConnection OpenReadOnlyConnection()
+    {
+        var cs = new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbPath,
+            Mode = SqliteOpenMode.ReadOnly,
+            DefaultTimeout = ConnectionBusyTimeoutSeconds
+        }.ToString();
+        var conn = new SqliteConnection(cs);
+        conn.Open();
+        return conn;
+    }
+
+    /// <summary>Folds the WAL file into the main database; idempotent and best-effort.</summary>
+    private static void Checkpoint(SqliteConnection conn)
+    {
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            cmd.ExecuteNonQuery();
+        }
+        catch
+        {
+            // Non-fatal: if the WAL cannot be truncated now, the next checkpoint catches up.
+        }
     }
 
     internal static string? ReadConfigValue(SqliteConnection conn, string key)

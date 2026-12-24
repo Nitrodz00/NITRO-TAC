@@ -287,6 +287,13 @@ public static class SystemIntegrationService
         bool ElevationAttempted,
         string Message);
 
+    /// <summary>
+    /// ELEVATION BOUNDARY (MEDIUM-03 hygiene): everything below this marker performs admin-only work
+    /// — stopping the SYSTEM-owned GameLoopService Windows service, force-killing SYSTEM processes,
+    /// and one UAC-escalated helper invocation. The app runs fully elevated (requireAdministrator),
+    /// so these calls normally succeed without a prompt; the UAC path is the fallback for the rare
+    /// non-admin dev/test launch. Read-only telemetry above this line requires no elevation.
+    /// </summary>
     private static bool IsGameLoopProcessName(string name) => GameLoopDetector.IsGameLoopProcessName(name);
 
     private static bool IsUnderGameLoopPath(string? path) => GameLoopDetector.IsUnderGameLoopPath(path);
@@ -435,6 +442,10 @@ public static class SystemIntegrationService
             return false;
         }
     }
+
+    /// <summary>Builds a result from the current residual state (used by the pre-write gate when the caller declined to close).</summary>
+    public static GameLoopCloseResult FromRemainder(IReadOnlyList<string> remainingProcesses, bool serviceRunning, string message) =>
+        new(0, remainingProcesses, serviceRunning, false, message);
 
     /// <summary>
     /// Fully closes GameLoop: UI processes gracefully first, then helpers (GLABox*, VBox/ADB under

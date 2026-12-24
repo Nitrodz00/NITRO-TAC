@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 namespace NitroTac.Core.Services;
@@ -101,7 +101,7 @@ public sealed class PubgInGameApplyResult
 public sealed class PubgInGameGraphicsService
 {
     public const string Package = "com.tencent.ig";
-    private const string Serial = "127.0.0.1:5555";
+    public const string DefaultSerial = "127.0.0.1:5555";
     private const string SaveSubPath = "Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/Active.sav";
     private static readonly string[] SaveCandidates =
     [
@@ -113,6 +113,9 @@ public sealed class PubgInGameGraphicsService
     private readonly GameLoopInstallInfo _install;
     private readonly string _backupDir;
     private string? _adb;
+    /// <summary>Active ADB serial. Defaults to the verified 7.0.209 bridge; upgraded in Connect() when the
+    /// bundled adb.exe reports a live loopback device on a different port (TAC / GLABox 7.0.19.x builds).</summary>
+    private string _serial = DefaultSerial;
 
     public PubgInGameGraphicsService(JsonStore store, GameLoopInstallInfo install)
     {
@@ -135,8 +138,14 @@ public sealed class PubgInGameGraphicsService
             note = "adb.exe was not found inside the GameLoop installation.";
             return false;
         }
-        Adb($"connect {Serial}", 4000);
-        var state = Adb($"-s {Serial} get-state", 4000);
+
+        // TAC/GLABox builds may expose the bridge on a non-5555 loopback port: discover the live serial
+        // once; when nothing is online yet keep the verified default so behavior never regresses.
+        if (GameLoopAdbService.FindActiveSerial(_adb) is string active)
+            _serial = active;
+
+        Adb($"connect {_serial}", 4000);
+        var state = Adb($"-s {_serial} get-state", 4000);
         if (state.StdOut.Contains("device", StringComparison.OrdinalIgnoreCase))
         {
             note = "ADB online.";
@@ -156,17 +165,17 @@ public sealed class PubgInGameGraphicsService
         try
         {
             if (!Connect(out var note)) return "Guest flush before close skipped: " + note;
-            var pid = Adb($"-s {Serial} shell pidof {Package}");
+            var pid = Adb($"-s {_serial} shell pidof {Package}");
             if (!string.IsNullOrWhiteSpace(pid.StdOut))
             {
-                Adb($"-s {Serial} shell am force-stop {Package}", 10000);
+                Adb($"-s {_serial} shell am force-stop {Package}", 10000);
                 for (var i = 0; i < 10; i++)
                 {
                     Thread.Sleep(300);
-                    if (string.IsNullOrWhiteSpace(Adb($"-s {Serial} shell pidof {Package}").StdOut)) break;
+                    if (string.IsNullOrWhiteSpace(Adb($"-s {_serial} shell pidof {Package}").StdOut)) break;
                 }
             }
-            var sync = Adb($"-s {Serial} shell sync", 10000);
+            var sync = Adb($"-s {_serial} shell sync", 10000);
             return sync.Succeeded
                 ? "Guest filesystem flushed before closing GameLoop (PUBG stopped if running + sync)."
                 : "Guest flush before close returned: " + sync.Combined.Trim();
@@ -182,7 +191,7 @@ public sealed class PubgInGameGraphicsService
     {
         running = false;
         if (!Connect(out note)) return false;
-        var pid = Adb($"-s {Serial} shell pidof {Package}");
+        var pid = Adb($"-s {_serial} shell pidof {Package}");
         running = !string.IsNullOrWhiteSpace(pid.StdOut);
         note = running ? "PUBG Mobile is running." : "PUBG Mobile is not running.";
         return true;
@@ -219,7 +228,7 @@ public sealed class PubgInGameGraphicsService
                     continue;
                 }
 
-                var pid = Adb($"-s {Serial} shell pidof {Package}");
+                var pid = Adb($"-s {_serial} shell pidof {Package}");
                 if (string.IsNullOrWhiteSpace(pid.StdOut))
                 {
                     last = "PUBG process not observed yet.";
@@ -267,7 +276,7 @@ public sealed class PubgInGameGraphicsService
                     mismatchReads++;
                     last = $"Active.sav after relaunch reads {post} (requested {requested})";
                     if (mismatchReads >= 2)
-                        return (false, last + " — PUBG may have re-normalized unsupported tiers.", post);
+                        return (false, last + " â€” PUBG may have re-normalized unsupported tiers.", post);
                     Pause(4000, ct);
                 }
                 finally
@@ -300,21 +309,21 @@ public sealed class PubgInGameGraphicsService
     public PubgAdbProbe Probe()
     {
         if (!Connect(out var note))
-            return new PubgAdbProbe(false, _adb, false, Serial, null, null, false, false, false, false, note);
+            return new PubgAdbProbe(false, _adb, false, _serial, null, null, false, false, false, false, note);
 
-        var id = Adb($"-s {Serial} shell id");
+        var id = Adb($"-s {_serial} shell id");
         var rootAvailable = id.StdOut.Contains("uid=0", StringComparison.Ordinal);
-        var pkg = Adb($"-s {Serial} shell dumpsys package {Package}");
+        var pkg = Adb($"-s {_serial} shell dumpsys package {Package}");
         var ver = Regex.Match(pkg.StdOut, @"versionName=([^\s]+)") is { Success: true } m ? m.Groups[1].Value : null;
 
         string? savePath = null;
         foreach (var candidate in SaveCandidates)
         {
-            var check = Adb($"-s {Serial} shell \"[ -f '{candidate}' ] && echo YES || echo NO\"");
+            var check = Adb($"-s {_serial} shell \"[ -f '{candidate}' ] && echo YES || echo NO\"");
             if (check.StdOut.Contains("YES", StringComparison.Ordinal)) { savePath = candidate; break; }
         }
         if (savePath == null)
-            return new PubgAdbProbe(true, _adb, true, Serial, ver, null, false, false, false, rootAvailable,
+            return new PubgAdbProbe(true, _adb, true, _serial, ver, null, false, false, false, rootAvailable,
                 "Active.sav was not found in the shared Android data paths. Launch PUBG once so it writes its save.");
 
         // Read probe: pull into a temp file and check the GVAS header.
@@ -322,7 +331,7 @@ public sealed class PubgInGameGraphicsService
         var readAccess = false;
         try
         {
-            var pull = Adb($"-s {Serial} pull \"{savePath}\" \"{probeLocal}\"", 20000);
+            var pull = Adb($"-s {_serial} pull \"{savePath}\" \"{probeLocal}\"", 20000);
             if (pull.Succeeded && File.Exists(probeLocal))
             {
                 var bytes = File.ReadAllBytes(probeLocal);
@@ -342,12 +351,12 @@ public sealed class PubgInGameGraphicsService
         {
             File.WriteAllText(tmpFile, "nitrotac-probe");
             var remote = $"{dir}.nitrotac-probe-{Guid.NewGuid():N}.txt";
-            var push = Adb($"-s {Serial} push \"{tmpFile}\" \"{remote}\"", 15000);
+            var push = Adb($"-s {_serial} push \"{tmpFile}\" \"{remote}\"", 15000);
             if (push.Succeeded)
             {
-                var cat = Adb($"-s {Serial} shell cat \"{remote}\"");
+                var cat = Adb($"-s {_serial} shell cat \"{remote}\"");
                 writeAccess = cat.StdOut.Contains("nitrotac-probe", StringComparison.Ordinal);
-                Adb($"-s {Serial} shell rm -f \"{remote}\"");
+                Adb($"-s {_serial} shell rm -f \"{remote}\"");
             }
         }
         finally
@@ -355,10 +364,10 @@ public sealed class PubgInGameGraphicsService
             try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
         }
 
-        var runAs = Adb($"-s {Serial} shell run-as {Package} ls /data/data/{Package}");
+        var runAs = Adb($"-s {_serial} shell run-as {Package} ls /data/data/{Package}");
         var debuggable = runAs.Succeeded;
-        var summary = $"ADB online · PUBG {ver ?? "?"} · save {(readAccess ? "readable" : "not readable")} · folder {(writeAccess ? "writable" : "not writable")} · root {(rootAvailable ? "yes" : "no")} · run-as {(debuggable ? "yes" : "blocked")}";
-        return new PubgAdbProbe(true, _adb, true, Serial, ver, savePath, true, readAccess, writeAccess, rootAvailable, summary);
+        var summary = $"ADB online Â· PUBG {ver ?? "?"} Â· save {(readAccess ? "readable" : "not readable")} Â· folder {(writeAccess ? "writable" : "not writable")} Â· root {(rootAvailable ? "yes" : "no")} Â· run-as {(debuggable ? "yes" : "blocked")}";
+        return new PubgAdbProbe(true, _adb, true, _serial, ver, savePath, true, readAccess, writeAccess, rootAvailable, summary);
     }
 
     private bool ResolveSave(out string? savePath, out string error)
@@ -367,7 +376,7 @@ public sealed class PubgInGameGraphicsService
         if (!Connect(out error)) return false;
         foreach (var candidate in SaveCandidates)
         {
-            var check = Adb($"-s {Serial} shell \"[ -f '{candidate}' ] && echo YES || echo NO\"");
+            var check = Adb($"-s {_serial} shell \"[ -f '{candidate}' ] && echo YES || echo NO\"");
             if (check.StdOut.Contains("YES", StringComparison.Ordinal)) { savePath = candidate; return true; }
         }
         error = "Active.sav was not found on the device.";
@@ -377,7 +386,7 @@ public sealed class PubgInGameGraphicsService
     private bool Pull(string remote, string local, out string error)
     {
         try { if (File.Exists(local)) File.Delete(local); } catch { }
-        var res = Adb($"-s {Serial} pull \"{remote}\" \"{local}\"", 25000);
+        var res = Adb($"-s {_serial} pull \"{remote}\" \"{local}\"", 25000);
         if (res.Succeeded && File.Exists(local)) { error = string.Empty; return true; }
         error = $"ADB pull failed: {res.Combined}";
         return false;
@@ -426,17 +435,17 @@ public sealed class PubgInGameGraphicsService
         Step($"Save located: {savePath}");
 
         // 1. Stop PUBG so it cannot flush old values over our edit.
-        var pid = Adb($"-s {Serial} shell pidof {Package}");
+        var pid = Adb($"-s {_serial} shell pidof {Package}");
         if (!string.IsNullOrWhiteSpace(pid.StdOut))
         {
-            Adb($"-s {Serial} shell am force-stop {Package}", 10000);
+            Adb($"-s {_serial} shell am force-stop {Package}", 10000);
             for (var i = 0; i < 10; i++)
             {
                 Thread.Sleep(600);
-                if (string.IsNullOrWhiteSpace(Adb($"-s {Serial} shell pidof {Package}").StdOut)) break;
+                if (string.IsNullOrWhiteSpace(Adb($"-s {_serial} shell pidof {Package}").StdOut)) break;
             }
             Thread.Sleep(700);
-            Adb($"-s {Serial} shell sync", 10000);
+            Adb($"-s {_serial} shell sync", 10000);
             Step("PUBG was stopped (force-stop) before editing the save.");
         }
         ct.ThrowIfCancellationRequested();
@@ -489,16 +498,16 @@ public sealed class PubgInGameGraphicsService
             else
             {
                 File.WriteAllBytes(patchedLocal, patch.Data);
-                var push = Adb($"-s {Serial} push \"{patchedLocal}\" \"{remoteTmp}\"", 25000);
+                var push = Adb($"-s {_serial} push \"{patchedLocal}\" \"{remoteTmp}\"", 25000);
                 if (!push.Succeeded) { Step($"ADB push failed: {push.Combined}"); return Fail("Could not push the patched save (permission denied or device disconnected). Original save is untouched."); }
-                var mv = Adb($"-s {Serial} shell mv -f \"{remoteTmp}\" \"{savePath}\"", 10000);
+                var mv = Adb($"-s {_serial} shell mv -f \"{remoteTmp}\" \"{savePath}\"", 10000);
                 if (!mv.Succeeded)
                 {
                     // Fallback for filesystems that refuse rename: rewrite contents in place.
-                    var cat = Adb($"-s {Serial} shell \"cat '{remoteTmp}' > '{savePath}' && rm -f '{remoteTmp}'\"", 15000);
+                    var cat = Adb($"-s {_serial} shell \"cat '{remoteTmp}' > '{savePath}' && rm -f '{remoteTmp}'\"", 15000);
                     if (!cat.Succeeded)
                     {
-                        Adb($"-s {Serial} shell rm -f \"{remoteTmp}\"");
+                        Adb($"-s {_serial} shell rm -f \"{remoteTmp}\"");
                         Step($"Replace failed: {mv.Combined} {cat.Combined}");
                         var restored = RestoreBackupFile(backupPath, savePath);
                         Step(restored
@@ -517,7 +526,7 @@ public sealed class PubgInGameGraphicsService
 
             // Flush the guest filesystem cache before read-back/relaunch. Without sync, killing the
             // emulator can discard the new file even though it looked correct over ADB.
-            var sync = Adb($"-s {Serial} shell sync", 15000);
+            var sync = Adb($"-s {_serial} shell sync", 15000);
             Step(sync.Succeeded ? "Guest filesystem cache flushed (sync)." : "Guest sync returned: " + sync.Combined.Trim());
             Thread.Sleep(400);
 
@@ -530,7 +539,7 @@ public sealed class PubgInGameGraphicsService
                 var identical = readbackBytes.AsSpan().SequenceEqual(expectedBytes);
                 if (!identical || !PubgSaveCodec.TryRead(readbackBytes, out var afterRead, out error))
                 {
-                    Step("Read-back mismatch — restoring backup.");
+                    Step("Read-back mismatch â€” restoring backup.");
                     var restored = !changed || RestoreBackupFile(backupPath, savePath);
                     Step(restored ? "Backup restored and verified." : "Backup restore did not verify.");
                     return Fail(restored
@@ -557,7 +566,7 @@ public sealed class PubgInGameGraphicsService
                             for (var i = 0; i < 60 && !ct.IsCancellationRequested; i++)
                             {
                                 Pause(1000, ct);
-                                if (!string.IsNullOrWhiteSpace(Adb($"-s {Serial} shell pidof {Package}").StdOut)) { running = true; break; }
+                                if (!string.IsNullOrWhiteSpace(Adb($"-s {_serial} shell pidof {Package}").StdOut)) { running = true; break; }
                             }
                             if (running)
                             {
@@ -596,7 +605,7 @@ public sealed class PubgInGameGraphicsService
                     BackupPath = backupPath,
                     Summary = (changed ? $"Wrote {RequestedLabel()} into Active.sav; read-back verified. " : $"Active.sav already matched {RequestedLabel()}; read-back verified. ") +
                               (verifiedAfterLaunch
-                                  ? "The save still held the values after PUBG launched — confirm visually in PUBG > Settings > Graphics."
+                                  ? "The save still held the values after PUBG launched â€” confirm visually in PUBG > Settings > Graphics."
                                   : "In-game menu confirmation is still required (HDR/FPS rendering cannot be verified over ADB)."),
                     Steps = steps
                 };
@@ -643,23 +652,23 @@ public sealed class PubgInGameGraphicsService
         string? remoteTmp = null;
         try
         {
-            Adb($"-s {Serial} shell am force-stop {Package}", 10000);
+            Adb($"-s {_serial} shell am force-stop {Package}", 10000);
             remoteTmp = savePath[..(savePath.LastIndexOf('/') + 1)] + $".nitrotac-restore-{Guid.NewGuid():N}.tmp";
-            var push = Adb($"-s {Serial} push \"{backupPath}\" \"{remoteTmp}\"", 25000);
+            var push = Adb($"-s {_serial} push \"{backupPath}\" \"{remoteTmp}\"", 25000);
             if (!push.Succeeded) return false;
-            var mv = Adb($"-s {Serial} shell mv -f \"{remoteTmp}\" \"{savePath}\"", 10000);
+            var mv = Adb($"-s {_serial} shell mv -f \"{remoteTmp}\" \"{savePath}\"", 10000);
             if (mv.Succeeded)
             {
                 remoteTmp = null;
             }
             else
             {
-                var cat = Adb($"-s {Serial} shell \"cat '{remoteTmp}' > '{savePath}' && rm -f '{remoteTmp}'\"", 15000);
+                var cat = Adb($"-s {_serial} shell \"cat '{remoteTmp}' > '{savePath}' && rm -f '{remoteTmp}'\"", 15000);
                 if (!cat.Succeeded) return false;
                 remoteTmp = null;
             }
             ResetSavePermissions(savePath);
-            Adb($"-s {Serial} shell sync", 15000);
+            Adb($"-s {_serial} shell sync", 15000);
             Thread.Sleep(400);
             var local = Path.Combine(Path.GetTempPath(), $"nitrotac-verify-{Guid.NewGuid():N}.sav");
             try
@@ -680,7 +689,7 @@ public sealed class PubgInGameGraphicsService
         {
             if (remoteTmp != null)
             {
-                try { Adb($"-s {Serial} shell rm -f \"{remoteTmp}\"", 5000); } catch { }
+                try { Adb($"-s {_serial} shell rm -f \"{remoteTmp}\"", 5000); } catch { }
             }
         }
     }
@@ -712,8 +721,8 @@ public sealed class PubgInGameGraphicsService
     {
         // After adb push/mv Active.sav is owned by shell; PUBG runs as a separate app uid, so it
         // must stay world-writable like the other SaveGames files or the game cannot save.
-        Adb($"-s {Serial} shell chmod 666 \"{savePath}\"", 5000);
-        var mode = Adb($"-s {Serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
+        Adb($"-s {_serial} shell chmod 666 \"{savePath}\"", 5000);
+        var mode = Adb($"-s {_serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
         return mode == "666";
     }
 
@@ -756,7 +765,7 @@ public sealed class PubgInGameGraphicsService
 
         if (!ResolveSave(out var savePath, out var error)) { Step(error); return Fail(error); }
         Step($"Restoring backup: {backupPath}");
-        Adb($"-s {Serial} shell am force-stop {Package}", 10000);
+        Adb($"-s {_serial} shell am force-stop {Package}", 10000);
         var ok = RestoreBackupFile(backupPath, savePath!);
         Step(ok ? "Backup pushed and verified byte-identical on the device." : "Restore failed or verification mismatch.");
         PubgSaveValues? values = null;
