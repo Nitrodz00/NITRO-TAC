@@ -14,7 +14,9 @@ public sealed record GameLoopLogSnapshot(
     double? ContentsScale = null,
     int? GuestQuality = null,
     double? GuestScale = null,
-    int? GuestFps = null);
+    int? GuestFps = null,
+    int? CurrentClarityGear = null,
+    int? MaxClarityGear = null);
 
 /// <summary>
 /// Read-only verification of what GameLoop actually logged for the newest emulator session.
@@ -47,6 +49,13 @@ public static class GameLoopLogVerifier
 
     private static readonly Regex RendererModeRegex =
         new(@"setting graphic render_mode:\s*([A-Za-z]+)", RegexOptions.Compiled);
+
+    // Logged by MainWindow::FirstShow, e.g.: user_select_clarity is true. current clarity: "2k"  max clarity: "720p"
+    private static readonly Regex CurrentClarityGearRegex =
+        new(@"current clarity:\s*""([^""]+)""", RegexOptions.Compiled);
+
+    private static readonly Regex MaxClarityGearRegex =
+        new(@"max clarity:\s*""([^""]+)""", RegexOptions.Compiled);
 
     public static string? FindLogFile(GameLoopInstallInfo install)
     {
@@ -154,6 +163,12 @@ public static class GameLoopLogVerifier
             if (int.TryParse(m.Groups[3].Value, out var f)) guestFps = f;
         }
 
+        int? currentClarityGear = null, maxClarityGear = null;
+        foreach (Match m in CurrentClarityGearRegex.Matches(text))
+            currentClarityGear = ClarityGearFromLabel(m.Groups[1].Value);
+        foreach (Match m in MaxClarityGearRegex.Matches(text))
+            maxClarityGear = ClarityGearFromLabel(m.Groups[1].Value);
+
         return new GameLoopLogSnapshot(
             LastInt(ClarityRegex),
             width, height, dpi,
@@ -162,8 +177,20 @@ public static class GameLoopLogVerifier
             contentsScale,
             guestQuality,
             guestScale,
-            guestFps);
+            guestFps,
+            currentClarityGear,
+            maxClarityGear);
     }
+
+    private static int? ClarityGearFromLabel(string label) => label.Trim().ToLowerInvariant() switch
+    {
+        "4k" => 1,
+        "2k" => 2,
+        "1080p" => 3,
+        "900p" => 4,
+        "720p" => 5,
+        _ => null
+    };
 
     private static readonly GameLoopLogSnapshot Empty = new(null, null, null, null, null, null);
 
@@ -178,7 +205,8 @@ public static class GameLoopLogVerifier
         long? offsetBefore,
         bool rtl,
         int timeoutMs = 22000,
-        string? logFileOverride = null)
+        string? logFileOverride = null,
+        double? canvasAspect = null)
     {
         var logPath = logFileOverride ?? FindLogFile(install);
         if (logPath == null || offsetBefore == null)
@@ -205,7 +233,9 @@ public static class GameLoopLogVerifier
                 : $"No new emulator session was logged yet — the game may still be loading. Open Display and Apply again to re-check. {InGameNoteEn}";
         }
 
+        var aspect = canvasAspect ?? GameLoopDisplayMapping.AspectRatioFor(profile.IpadViewMode);
         var expectedClarity = GameLoopDisplayMapping.ClarityForProfile(profile.ClarityGear, profile.Width, profile.Height);
+        var (expectedWidth, expectedHeight) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, profile.Width, profile.Height, aspect);
         var expectedRenderer = profile.RenderApi switch
         {
             RenderApi.OpenGLPlus => "OpenGL",
@@ -215,15 +245,24 @@ public static class GameLoopLogVerifier
         var expectedGuestQuality = GameLoopDisplayMapping.PubgRenderQuality(profile.Quality);
 
         var gearOk = expectedClarity == 0 || snap.Clarity == expectedClarity;
-        if (expectedClarity == 0 && snap.Width != null &&
-            string.Equals(profile.IpadViewMode, "off", StringComparison.OrdinalIgnoreCase))
-        {
-            gearOk = snap.Width == profile.Width && snap.Height == profile.Height;
-        }
+        var sizeOk = snap.Width == null || (snap.Width == expectedWidth && snap.Height == expectedHeight);
         var rendererOk = expectedRenderer == null || snap.Renderer == null ||
                          string.Equals(snap.Renderer, expectedRenderer, StringComparison.OrdinalIgnoreCase);
         var qualityOk = expectedGuestQuality == null || snap.RenderQualityLevel == null ||
                         snap.RenderQualityLevel == expectedGuestQuality;
+
+        // GameLoop logs a desktop-derived "max clarity" hint, but it does not clamp the explicit
+        // resolution/gear path (logs show clarity 2 + 4:3 -> 2560×1920 virtual display on a 1440×1080
+        // desktop). Verification therefore checks the requested gear and the created virtual-display
+        // size, and only mentions the desktop hint when it is lower.
+        var desktopHint = string.Empty;
+        if (expectedClarity is >= 1 and <= 5 && snap.MaxClarityGear is >= 1 and <= 5 && snap.MaxClarityGear.Value > expectedClarity)
+        {
+            var maxLabel = GameLoopDisplayMapping.ClarityGearLabel(snap.MaxClarityGear.Value, 0, 0);
+            desktopHint = rtl
+                ? $" ملاحظة: تلميح سطح المكتب يسجّل max clarity \"{maxLabel}\"، لكن GameLoop أنشأ الشاشة الافتراضية بالحجم المطلوب {expectedWidth}×{expectedHeight}."
+                : $" Note: GameLoop's desktop hint logs max clarity \"{maxLabel}\", but it created the virtual display at the requested {expectedWidth}×{expectedHeight}.";
+        }
 
         var notLogged = rtl ? "غير مسجّل" : "not logged";
         var displayText = snap.Width != null
@@ -239,19 +278,19 @@ public static class GameLoopLogVerifier
                 : $" Guest injection (PubgmLaunchLab): quality={snap.GuestQuality}, scale={snap.GuestScale}, fps={snap.GuestFps}.")
             : "";
 
-        if (gearOk && rendererOk && qualityOk)
+        if (gearOk && sizeOk && rendererOk && qualityOk)
         {
             return rtl
-                ? $"تحقق من سجل GameLoop: الشاشة {displayText}، جودة الدقة (clarity) {clarityText}، المُصيّر {rendererText}، renderqualitylevel={qualityText}، contentscale={scaleText}.{guestText} {InGameNoteAr}"
-                : $"GameLoop log verified: display {displayText}, clarity gear {clarityText}, renderer {rendererText}, renderqualitylevel={qualityText}, contentscale={scaleText}.{guestText} {InGameNoteEn}";
+                ? $"تحقق من سجل GameLoop: الشاشة {displayText} (المطلوب {expectedWidth}×{expectedHeight})، جودة الدقة (clarity) {clarityText}، المُصيّر {rendererText}، renderqualitylevel={qualityText}، contentscale={scaleText}.{guestText}{desktopHint} {InGameNoteAr}"
+                : $"GameLoop log verified: display {displayText} (requested {expectedWidth}×{expectedHeight}), clarity gear {clarityText}, renderer {rendererText}, renderqualitylevel={qualityText}, contentscale={scaleText}.{guestText}{desktopHint} {InGameNoteEn}";
         }
 
         var expectedText = expectedClarity == 0
-            ? (profile.IpadViewMode == "off" ? $"{profile.Width}x{profile.Height}" : "auto")
+            ? $"{expectedWidth}x{expectedHeight}"
             : expectedClarity.ToString();
         var expectedQualityText = expectedGuestQuality?.ToString() ?? "auto";
         return rtl
-            ? $"تحذير من سجل GameLoop: المتوقع clarity {expectedText}{(expectedRenderer != null ? $"/{expectedRenderer}" : "")}/quality {expectedQualityText} لكن GameLoop سجّل clarity {clarityText}/{rendererText}/quality {qualityText}. أغلق GameLoop بالكامل ثم أعد Apply. {InGameNoteAr}"
-            : $"GameLoop log warning: expected clarity {expectedText}{(expectedRenderer != null ? $"/{expectedRenderer}" : "")}/quality {expectedQualityText} but GameLoop logged clarity {clarityText}/{rendererText}/quality {qualityText}. Close GameLoop fully and Apply again. {InGameNoteEn}";
+            ? $"تحذير من سجل GameLoop: المتوقع clarity {expectedText}{(expectedRenderer != null ? $"/{expectedRenderer}" : "")}/quality {expectedQualityText} وشاشة {expectedWidth}×{expectedHeight} لكن GameLoop سجّل clarity {clarityText}/{rendererText}/quality {qualityText} وشاشة {displayText}. أغلق GameLoop بالكامل ثم أعد Apply. {InGameNoteAr}"
+            : $"GameLoop log warning: expected clarity {expectedText}{(expectedRenderer != null ? $"/{expectedRenderer}" : "")}/quality {expectedQualityText} and display {expectedWidth}×{expectedHeight} but GameLoop logged clarity {clarityText}/{rendererText}/quality {qualityText}/display {displayText}. Close GameLoop fully and Apply again. {InGameNoteEn}";
     }
 }

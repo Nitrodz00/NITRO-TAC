@@ -1,3 +1,8 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using NitroTac.Core.Models;
 using NitroTac.Core.Services;
 
@@ -108,6 +113,93 @@ static string ReadDbScalar(string path, string sql, params (string Name, object 
     cmd.CommandText = sql;
     foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
     return cmd.ExecuteScalar()?.ToString() ?? "";
+}
+
+static string FindRepoRoot()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    for (var i = 0; i < 12 && dir != null; i++, dir = dir.Parent)
+    {
+        if (File.Exists(Path.Combine(dir.FullName, "Directory.Build.props")) &&
+            File.Exists(Path.Combine(dir.FullName, "NITRO_TAC.slnx")))
+            return dir.FullName;
+    }
+    throw new DirectoryNotFoundException("Repository root not found from test output folder.");
+}
+
+static string PowerShellExe()
+{
+    var candidate = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+    return File.Exists(candidate) ? candidate : "powershell.exe";
+}
+
+static (int Code, string Output) RunProcess(string fileName, string arguments, int timeoutMs = 30000)
+{
+    var psi = new ProcessStartInfo(fileName, arguments)
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+    };
+    using var process = Process.Start(psi) ?? throw new InvalidOperationException("Could not start " + fileName);
+    var stdout = process.StandardOutput.ReadToEndAsync();
+    var stderr = process.StandardError.ReadToEndAsync();
+    if (!process.WaitForExit(timeoutMs))
+    {
+        try { process.Kill(entireProcessTree: true); } catch { }
+        throw new TimeoutException($"{fileName} timed out after {timeoutMs} ms");
+    }
+    process.WaitForExit();
+    return (process.ExitCode, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
+}
+
+static string BuildPatchZipForTest(
+    string workDir,
+    string zipName,
+    string baseVersion,
+    string targetVersion,
+    (string Path, string Content)[] files,
+    string[]? removed = null)
+{
+    var src = Path.Combine(workDir, "patchsrc_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(src);
+    var entries = new List<string>();
+    foreach (var (rel, content) in files)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        var dest = Path.Combine(src, rel.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.WriteAllBytes(dest, bytes);
+        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        entries.Add($"{{\"path\":{JsonSerializer.Serialize(rel)},\"sha256\":\"{hash}\",\"size\":{bytes.Length}}}");
+    }
+    var removedJson = string.Join(",", (removed ?? []).Select(r => JsonSerializer.Serialize(r)));
+    var manifest = $"{{\"format\":1,\"version\":\"{targetVersion}\",\"baseVersion\":\"{baseVersion}\",\"files\":[{string.Join(",", entries)}],\"removed\":[{removedJson}]}}";
+    File.WriteAllText(Path.Combine(src, DeltaUpdateService.ManifestFileName), manifest, new UTF8Encoding(false));
+    var zip = Path.Combine(workDir, zipName);
+    if (File.Exists(zip)) File.Delete(zip);
+    ZipFile.CreateFromDirectory(src, zip);
+    return zip;
+}
+
+static (int Code, string Log) RunApplyForTest(
+    string workDir,
+    PreparedPatch patch,
+    string installDir,
+    int retryCount = 2,
+    int retryDelayMs = 10)
+{
+    var scriptPath = Path.Combine(workDir, "apply_" + Guid.NewGuid().ToString("N") + ".ps1");
+    var logPath = Path.Combine(workDir, "apply_" + Guid.NewGuid().ToString("N") + ".log");
+    var script = DeltaUpdateService.BuildApplyScript(
+        patch, installDir, 0, logPath,
+        waitForProcess: false, relaunch: false,
+        retryCount: retryCount, retryDelayMs: retryDelayMs);
+    File.WriteAllText(scriptPath, script, new UTF8Encoding(false));
+    var run = RunProcess(PowerShellExe(), $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"", 40000);
+    var log = File.Exists(logPath) ? File.ReadAllText(logPath) : string.Empty;
+    return (run.Code, log + "\n" + run.Output);
 }
 
 var tempRoot = Path.Combine(Path.GetTempPath(), $"nitro_tac_test_{Guid.NewGuid():N}");
@@ -312,14 +404,16 @@ try
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'";
             var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
-            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1440,
-                $"Render resolution not written: {json.ToJsonString()}");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1920,
+                $"2K on 4:3 canvas must write 2560x1920 render size: {json.ToJsonString()}");
+            Assert(json["resolution"]![0]!.GetValue<int>() == 2560 && json["resolution"]![1]!.GetValue<int>() == 1920,
+                $"Explicit resolution must be 2560x1920 (enlarges virtual display): {json.ToJsonString()}");
+            Assert(json["landscape_size"]![0]!.GetValue<int>() == 2560 && json["landscape_size"]![1]!.GetValue<int>() == 1920,
+                $"landscape_size must be 2560x1920: {json.ToJsonString()}");
             Assert(json["frame_rate"]!.GetValue<int>() == 120, "frame_rate not written");
             Assert(json["clarity"]!.GetValue<int>() == 2, $"2K must map to clarity=2, got {json["clarity"]}");
             Assert(json["aspect_ratio"]!.GetValue<int>() == 4, $"4:3 must map to aspect_ratio=4, got {json["aspect_ratio"]}");
             Assert(json["user_select_aspect_ratio"]!.GetValue<bool>(), "user_select_aspect_ratio must be true for iPad aspect");
-            Assert(json["resolution"]![0]!.GetValue<int>() == 0 && json["resolution"]![1]!.GetValue<int>() == 0,
-                "Gear resolution must leave resolution=[0,0]");
 
             cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
             var pubgRaw = cmd.ExecuteScalar()?.ToString() ?? "";
@@ -346,8 +440,10 @@ try
             Assert(json["clarity"]!.GetValue<int>() == 4, $"900p must map to clarity=4, got {json["clarity"]}");
             Assert(json["aspect_ratio"]!.GetValue<int>() == 3, $"3:2 must map to aspect_ratio=3, got {json["aspect_ratio"]}");
             Assert(json["frame_rate"]!.GetValue<int>() == 90, "frame_rate not updated to 90");
-            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 1600 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 900,
-                "Render resolution must stay 1600x900");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 1600 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1066,
+                $"900p must adapt to 3:2 canvas (1600x1066): {json.ToJsonString()}");
+            Assert(json["resolution"]![0]!.GetValue<int>() == 1600 && json["resolution"]![1]!.GetValue<int>() == 1066,
+                "Explicit resolution must follow the 3:2 canvas");
 
             cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
             var pubg = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
@@ -355,7 +451,7 @@ try
             Assert(!pubg.ContainsKey("render_quality"), "Auto quality must omit render_quality");
         }
 
-        // Manual clarity gear override: 1080p resolution card + explicit 2K Quality gear must write clarity=2.
+        // Manual clarity gear override: 1080p base + explicit 2K Quality gear must enlarge to 2560x1440 (16:9).
         var disp3 = new DisplayProfile { Width = 1920, Height = 1080, MatchFps = 60, ClarityGear = 2 };
         Assert(dbSvc.ApplyDisplaySettings(disp3, out var note4), $"Manual clarity gear apply failed: {note4}");
         using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
@@ -366,8 +462,36 @@ try
             var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
             Assert(json["clarity"]!.GetValue<int>() == 2, $"Explicit 2K clarity gear must write clarity=2, got {json["clarity"]}");
             Assert(json["user_select_clarity"]!.GetValue<bool>(), "user_select_clarity must stay true");
-            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 1920 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1080,
-                "Resolution card size must stay 1920x1080 when only clarity gear is overridden");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1440,
+                $"Manual 2K gear must enlarge render size to 2560x1440, got {json["landscape_render_wnd_size"]}");
+            Assert(json["resolution"]![0]!.GetValue<int>() == 2560 && json["resolution"]![1]!.GetValue<int>() == 1440,
+                "Manual 2K gear must write explicit resolution 2560x1440");
+            Assert(json["landscape_size"]![0]!.GetValue<int>() == 2560 && json["landscape_size"]![1]!.GetValue<int>() == 1440,
+                "Manual 2K gear must write landscape_size 2560x1440");
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
+            var pubg = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(pubg["resolution"]!.GetValue<int>() == 2, $"2K gear must write PUBG resolution=2, got {pubg["resolution"]}");
+        }
+
+        // 4K Quality gear on a 4:3 Window canvas (aspect passed explicitly, like unified Apply):
+        // must write 3840x2880 explicit resolution, clarity=1, and PUBG Gaming Resolution 2K.
+        var disp4 = new DisplayProfile { Width = 1920, Height = 1080, MatchFps = 120, ClarityGear = 1 };
+        Assert(dbSvc.ApplyDisplaySettings(disp4, out var note5, applyAspect: false, canvasAspect: 4.0 / 3.0), $"4K gear apply failed: {note5}");
+        Assert(note5.Contains("Verified"), $"Expected Verified note for 4K, got: {note5}");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'";
+            var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(json["clarity"]!.GetValue<int>() == 1, $"4K gear must write clarity=1, got {json["clarity"]}");
+            Assert(json["resolution"]![0]!.GetValue<int>() == 3840 && json["resolution"]![1]!.GetValue<int>() == 2880,
+                $"4K 4:3 must write explicit resolution 3840x2880: {json.ToJsonString()}");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 3840 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 2880,
+                "4K 4:3 render size mismatch");
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
+            var pubg = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(pubg["resolution"]!.GetValue<int>() == 2, $"4K gear must write PUBG resolution=2, got {pubg["resolution"]}");
         }
     });
 
@@ -386,6 +510,23 @@ try
         Assert(GameLoopDisplayMapping.AspectFor("tablet-16-10") == (2, true), "16:10 must be aspect 2");
         Assert(GameLoopDisplayMapping.AspectFor("ultrawide-21-9") == (1, true), "21:9 must be aspect 1");
         Assert(GameLoopDisplayMapping.NormalizeAspectId("iPad Air / Mini - 4:3 (1920×1440)") == "ipad-4-3", "Legacy iPad label must normalize");
+
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor("off") - 16.0 / 9.0) < 1e-9, "Off aspect ratio should be 16:9");
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor("ipad-4-3") - 4.0 / 3.0) < 1e-9, "iPad 4:3 aspect ratio wrong");
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor("ipad-pro-11") - 1.5) < 1e-9, "iPad Pro 11 aspect ratio wrong");
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor("tablet-16-10") - 1.6) < 1e-9, "16:10 aspect ratio wrong");
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor("ultrawide-21-9") - 21.0 / 9.0) < 1e-9, "21:9 aspect ratio wrong");
+        Assert(Math.Abs(GameLoopDisplayMapping.AspectRatioFor(null) - 16.0 / 9.0) < 1e-9, "Unknown mode must default to 16:9");
+
+        Assert(GameLoopDisplayMapping.TargetDimensions(2, 1920, 1080, 16.0 / 9.0) == (2560, 1440), "2K on 16:9 must stay 2560x1440");
+        Assert(GameLoopDisplayMapping.TargetDimensions(2, 1920, 1080, 4.0 / 3.0) == (2560, 1920), "2K on 4:3 must be 2560x1920");
+        Assert(GameLoopDisplayMapping.TargetDimensions(1, 1920, 1080, 4.0 / 3.0) == (3840, 2880), "4K on 4:3 must be 3840x2880");
+        Assert(GameLoopDisplayMapping.TargetDimensions(1, 1920, 1080, 16.0 / 9.0) == (3840, 2160), "4K on 16:9 must be 3840x2160");
+        Assert(GameLoopDisplayMapping.TargetDimensions(2, 1920, 1080, 16.0 / 10.0) == (2560, 1600), "2K on 16:10 must be 2560x1600");
+        Assert(GameLoopDisplayMapping.TargetDimensions(2, 1920, 1080, 3.0 / 2.0) == (2560, 1706), "2K on 3:2 must be 2560x1706");
+        Assert(GameLoopDisplayMapping.TargetDimensions(2, 1920, 1080, 21.0 / 9.0) == (2560, 1098), "2K on 21:9 must be 2560x1098");
+        Assert(GameLoopDisplayMapping.TargetDimensions(0, 1440, 1080, 4.0 / 3.0) == (1440, 1080), "Matched base size must be preserved");
+        Assert(GameLoopDisplayMapping.TargetDimensions(0, 1600, 900, 4.0 / 3.0) == (1600, 1200), "Base size must adapt to canvas aspect");
     });
 
     Check("PUBG per-game profile mapping covers Auto/Smooth/Balanced/HD and resolutions", () =>
@@ -395,9 +536,18 @@ try
         Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.Balanced) == 1, "Balanced must be 1");
         Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.HD) == 2, "HD must be 2");
         Assert(GameLoopDisplayMapping.PubgResolutionFor(1280, 720) == 0, "720p must be 0");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(1280, 960) == 0, "4:3 960 class must be 0");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(1440, 1080) == 1, "1440x1080 must be HD 1080P (1), not 720P");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(1600, 900) == 1, "1600x900 must be HD 1080P (1)");
         Assert(GameLoopDisplayMapping.PubgResolutionFor(1920, 1080) == 1, "1080p must be 1");
         Assert(GameLoopDisplayMapping.PubgResolutionFor(2560, 1440) == 2, "2K must be 2");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(2560, 1920) == 2, "2K 4:3 must be 2");
         Assert(GameLoopDisplayMapping.PubgResolutionFor(3840, 2160) == 2, "4K must fall back to 2K (2)");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(3840, 2880) == 2, "4K 4:3 must be 2");
+        Assert(GameLoopDisplayMapping.PubgResolutionForProfile(1, 1920, 1080) == 2, "4K gear must write 2K Gaming Resolution");
+        Assert(GameLoopDisplayMapping.PubgResolutionForProfile(2, 1920, 1080) == 2, "2K gear must write 2K Gaming Resolution");
+        Assert(GameLoopDisplayMapping.PubgResolutionForProfile(5, 1920, 1080) == 0, "720p gear must write SD 720P");
+        Assert(GameLoopDisplayMapping.PubgResolutionForProfile(0, 1920, 1080) == 1, "Auto gear must follow base resolution");
     });
 
     Check("DisplayProfile.Normalize separates iPad aspect from render resolution", () =>
@@ -749,6 +899,62 @@ try
         Assert(warnMsg.Contains("warning", StringComparison.OrdinalIgnoreCase), $"Quality mismatch must warn, got: {warnMsg}");
     });
 
+    Check("GameLoopLogVerifier verifies requested 2K/4:3 display despite lower desktop max-clarity hint", () =>
+    {
+        // Real shape of the GameLoop 7 log on a 1440×1080 desktop with 2K requested:
+        // MainWindow::FirstShow logs current clarity "2k" and max clarity "720p", yet the
+        // virtual display was created at 2560×1440 — that must verify, mentioning the hint.
+        var installDir = Path.Combine(tempRoot, "FakeGL6");
+        var logDir = Path.Combine(installDir, "logs");
+        Directory.CreateDirectory(logDir);
+        var logFile = Path.Combine(logDir, "GameLoopEmulator.log");
+        File.WriteAllText(logFile,
+            "12-23 10:05:00.000 [1.1](info)[default] [Msg]: IsAppUseResolutionGear user_select_clarity is true,  clarity: 2\n" +
+            "12-23 10:05:00.100 [1.1](info)[androws.maincontroller] [Msg]: create virtual display by grear: pkg_name [ com.tencent.ig ], width [ 2560 ], height [ 1440 ], dpi [ 320 ], dpi_scale [ 100 ], force_desktop_mode [ 0 ]\n" +
+            "12-23 10:05:01.000 [1.1](info)[androws.ui] [Msg]: [MainWindow::FirstShow] user_select_clarity is true. current clarity: \"2k\"  max clarity: \"720p\"\n");
+        var snap = GameLoopLogVerifier.ParseNewContent(logFile, 0);
+        Assert(snap.CurrentClarityGear == 2 && snap.MaxClarityGear == 5,
+            $"Clarity gear parse mismatch: current={snap.CurrentClarityGear}, max={snap.MaxClarityGear}");
+        Assert(snap.Clarity == 2 && snap.Width == 2560 && snap.Height == 1440, "Legacy clarity/display fields must still parse");
+
+        var install = new GameLoopInstallInfo { Detected = true, RootPath = installDir };
+        var twoK = new DisplayProfile { Width = 2560, Height = 1440, RenderApi = RenderApi.Vulkan };
+        var ok = GameLoopLogVerifier.VerifyAsync(install, twoK, 0, rtl: false, timeoutMs: 300).GetAwaiter().GetResult();
+        Assert(ok.Contains("GameLoop log verified", StringComparison.OrdinalIgnoreCase), $"Requested 2K session must verify, got: {ok}");
+        Assert(ok.Contains("2560x1440", StringComparison.Ordinal) && ok.Contains("2560×1440", StringComparison.Ordinal),
+            $"Verified message must state the 2560×1440 virtual display, got: {ok}");
+        Assert(ok.Contains("max clarity", StringComparison.OrdinalIgnoreCase) && ok.Contains("720p", StringComparison.OrdinalIgnoreCase),
+            $"Desktop max-clarity hint must be mentioned as a note, got: {ok}");
+        Assert(ok.Contains("Active.sav", StringComparison.Ordinal), "Verification must state in-game Active.sav targeting is manual");
+
+        var arOk = GameLoopLogVerifier.VerifyAsync(install, twoK, 0, rtl: true, timeoutMs: 300).GetAwaiter().GetResult();
+        Assert(arOk.Contains("تحقق من سجل") && arOk.Contains("720p"),
+            $"Arabic verified message must include the desktop note: {arOk}");
+
+        // 2K with a 4:3 Window canvas (iPad 1440×1080 perspective): virtual display must be 2560×1920.
+        var install43 = Path.Combine(tempRoot, "FakeGL6_43");
+        Directory.CreateDirectory(Path.Combine(install43, "logs"));
+        File.WriteAllText(Path.Combine(install43, "logs", "GameLoopEmulator.log"),
+            "12-23 10:06:00.000 [1.1](info)[default] [Msg]: IsAppUseResolutionGear user_select_clarity is true,  clarity: 2\n" +
+            "12-23 10:06:00.100 [1.1](info)[androws.maincontroller] [Msg]: create virtual display by grear: pkg_name [ com.tencent.ig ], width [ 2560 ], height [ 1920 ], dpi [ 320 ], dpi_scale [ 100 ], force_desktop_mode [ 0 ]\n" +
+            "12-23 10:06:01.000 [1.1](info)[androws.ui] [Msg]: [MainWindow::FirstShow] user_select_clarity is true. current clarity: \"2k\"  max clarity: \"720p\"\n");
+        var twoK43 = new DisplayProfile { Width = 2560, Height = 1440, IpadViewMode = "ipad-4-3", RenderApi = RenderApi.Vulkan };
+        var ok43 = GameLoopLogVerifier.VerifyAsync(new GameLoopInstallInfo { Detected = true, RootPath = install43 }, twoK43, 0, rtl: false, timeoutMs: 300).GetAwaiter().GetResult();
+        Assert(ok43.Contains("GameLoop log verified", StringComparison.OrdinalIgnoreCase) && ok43.Contains("2560x1920", StringComparison.Ordinal),
+            $"2K 4:3 session must verify with 2560x1920, got: {ok43}");
+
+        // 4K Quality gear with a supplied 4:3 canvas aspect must expect 3840×2880.
+        var install4k = Path.Combine(tempRoot, "FakeGL6_4K43");
+        Directory.CreateDirectory(Path.Combine(install4k, "logs"));
+        File.WriteAllText(Path.Combine(install4k, "logs", "GameLoopEmulator.log"),
+            "12-23 10:07:00.000 [1.1](info)[default] [Msg]: IsAppUseResolutionGear user_select_clarity is true,  clarity: 1\n" +
+            "12-23 10:07:00.100 [1.1](info)[androws.maincontroller] [Msg]: create virtual display by grear: pkg_name [ com.tencent.ig ], width [ 3840 ], height [ 2880 ], dpi [ 320 ], dpi_scale [ 100 ], force_desktop_mode [ 0 ]\n");
+        var fourK = new DisplayProfile { Width = 1920, Height = 1080, ClarityGear = 1, RenderApi = RenderApi.Vulkan };
+        var ok4k = GameLoopLogVerifier.VerifyAsync(new GameLoopInstallInfo { Detected = true, RootPath = install4k }, fourK, 0, rtl: false, timeoutMs: 300, canvasAspect: 4.0 / 3.0).GetAwaiter().GetResult();
+        Assert(ok4k.Contains("GameLoop log verified", StringComparison.OrdinalIgnoreCase) && ok4k.Contains("3840x2880", StringComparison.Ordinal),
+            $"4K 4:3 session must verify with 3840x2880, got: {ok4k}");
+    });
+
     Check("DisplayConfigService.PreviewDiff ignores removed no-op controls", () =>
     {
         var svc = new DisplayConfigService(new JsonStore(Path.Combine(tempRoot, "diff-store")));
@@ -934,22 +1140,66 @@ try
         Assert(Math.Abs(GameLoopKeymapTransform.MapX(0, 4.0 / 3)) < 1e-9 && Math.Abs(GameLoopKeymapTransform.MapX(1, 4.0 / 3) - 1) < 1e-9, "Edges must stay anchored");
         Assert(Math.Abs(GameLoopKeymapTransform.MapX(0.5, 4.0 / 3) - 0.5) < 1e-9, "Center must stay fixed");
         Assert(Math.Abs(GameLoopKeymapTransform.MapX(0.37, 16.0 / 9) - 0.37) < 1e-12, "16:9 must be an identity transform");
-        Assert(GameLoopKeymapTransform.MapX(0.25, 4.0 / 3) > 0.25 && GameLoopKeymapTransform.MapX(0.75, 4.0 / 3) < 0.75,
-            "Narrow 4:3 must pull interior keys toward the center");
+        Assert(Math.Abs(GameLoopKeymapTransform.MapX(0.25, 4.0 / 3) - 0.25) < 1e-12 && Math.Abs(GameLoopKeymapTransform.MapX(0.75, 4.0 / 3) - 0.75) < 1e-12,
+            "Narrow 4:3 must not squeeze X globally; calibration is per key");
         Assert(GameLoopKeymapTransform.MapX(0.25, 2560.0 / 1080.0) < 0.25 && GameLoopKeymapTransform.MapX(0.75, 2560.0 / 1080.0) > 0.75,
             "Ultrawide must spread interior keys outward");
+        Assert(l1080.MappingVersion == GameLoopKeymapTransform.MappingVersion, "Ready layout must carry the current mapping version");
+        Assert(Math.Abs(GameLoopKeymapTransform.AspectBlend(16.0 / 9.0)) < 1e-12 &&
+               Math.Abs(GameLoopKeymapTransform.AspectBlend(4.0 / 3.0) - 1.0) < 1e-12 &&
+               Math.Abs(GameLoopKeymapTransform.AspectBlend(16.0 / 10.0) - 0.4) < 1e-9,
+            "Aspect blend must be 0 at 16:9, 1 at 4:3 and linear in between");
 
+        // Calibrated 4:3 layout: only the keys whose HUD controls move on iPad are shifted;
+        // every other key keeps its GL FINAL position (GL FINAL Y is kept for unlisted keys).
         var p43 = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
         var l43 = PerspectiveKeymapCatalog.CreateReady(p43, baseTemplate);
-        var movedTowardCenter = 0;
+        Assert(l43.MappingVersion == GameLoopKeymapTransform.MappingVersion, "4:3 ready layout must carry the current mapping version");
+        var expectedShifts43 = new (int Index, double Dx, double Dy)[]
+        {
+            (35, 0.014041, -0.002220), (27, -0.008483, 0.098888), (19, -0.013451, 0.098888),
+            (34, 0.034665, 0.000700), (29, -0.008990, 0.007753), (3, -0.033436, 0.009008),
+            (23, -0.024617, 0.009934), (30, -0.006248, -0.000008), (25, -0.006248, -0.000008),
+            (7, -0.022054, 0.037875), (6, -0.006459, -0.031912), (43, 0.009261, -0.036745),
+            (44, 0.006786, -0.087632), (33, -0.017056, -0.132052), (31, 0.074030, 0.029167)
+        };
+        foreach (var (idx, dx, dy) in expectedShifts43)
+        {
+            var (mx, my) = GameLoopKeymapTransform.MapPoint(idx, points[idx].X, points[idx].Y, 4.0 / 3.0);
+            Assert(Math.Abs(mx - (points[idx].X + dx)) < 1e-9 && Math.Abs(my - (points[idx].Y + dy)) < 1e-9,
+                $"4:3 calibration shift mismatch at pin {idx}");
+            Assert(Math.Abs(l43.Bindings[idx].XPercent - mx * 100) < 0.011 && Math.Abs(l43.Bindings[idx].YPercent - my * 100) < 0.011,
+                $"4:3 ready layout must match MapPoint at pin {idx}");
+        }
+        var anchored43 = expectedShifts43.Select(s => s.Index).ToHashSet();
         for (var i = 0; i < 59; i++)
         {
-            var b43 = l43.Bindings[i];
-            var b169 = l1080.Bindings[i];
-            if (b169.XPercent is > 15 and < 45 && b43.XPercent > b169.XPercent) movedTowardCenter++;
-            Assert(Math.Abs(b43.YPercent - b169.YPercent) < 0.0001, "Aspect adaptation must not change Y");
+            if (anchored43.Contains(i)) continue;
+            var (mx, my) = GameLoopKeymapTransform.MapPoint(i, points[i].X, points[i].Y, 4.0 / 3.0);
+            Assert(Math.Abs(mx - points[i].X) < 1e-12 && Math.Abs(my - points[i].Y) < 1e-12,
+                $"Unanchored key {i} must keep its GL FINAL position at 4:3");
         }
-        Assert(movedTowardCenter >= 3, "4:3 layout must adapt interior X positions");
+
+        // Touch-centre spot checks against the live 1440×1080 GameLoop capture.
+        void AssertLiveCenter(int idx, double offsetX, double offsetY, double liveX, double liveY)
+        {
+            var (mx, my) = GameLoopKeymapTransform.MapPoint(idx, points[idx].X, points[idx].Y, 4.0 / 3.0);
+            Assert(Math.Abs(mx * 1440 + offsetX - liveX) <= 1.0 && Math.Abs(my * 1080 + offsetY - liveY) <= 1.0,
+                $"4:3 key {idx} centre ({mx * 1440 + offsetX:F1},{my * 1080 + offsetY:F1}) must land on live icon ({liveX},{liveY})");
+        }
+        AssertLiveCenter(27, 13.7, 13, 146, 707);    // Q peek-left
+        AssertLiveCenter(19, 13.7, 13, 225, 707);    // E peek-right
+        AssertLiveCenter(35, 0, 0, 73, 550);         // fire button
+        AssertLiveCenter(34, 0, 0, 256.5, 848);      // joystick
+        AssertLiveCenter(29, 13.7, 13, 270, 993);    // view switch
+        AssertLiveCenter(30, 13.7, 13, 1361, 1041);  // prone
+        AssertLiveCenter(7, 28, 14, 1396, 896);      // jump (pill)
+        AssertLiveCenter(6, 22, 14, 1278, 24);       // settings gear (pill)
+        AssertLiveCenter(43, 13.7, 13, 1277, 80);    // speaker
+        AssertLiveCenter(44, 13.7, 13, 1277, 116);   // mic
+        AssertLiveCenter(33, 13.7, 13, 1235, 117.5); // sprint
+        AssertLiveCenter(31, 20, 14, 1233, 80);      // emote (pill)
+
         Assert(l43.Bindings.Count == 59 && l43.Bindings.All(b => b.XPercent is >= 0.4 and <= 99.6 && b.YPercent is >= 0.4 and <= 99.6), "4:3 ready layout invalid");
 
         var signatures = new HashSet<string>();
@@ -962,8 +1212,9 @@ try
             Assert(layout.Bindings.All(b => b.SizePercent is >= KeymapLayoutEngine.MinSizePercent and <= KeymapLayoutEngine.MaxSizePercent), $"{profile.Id}: size out of range");
             signatures.Add(string.Join("|", layout.Bindings.Select(b => $"{b.XPercent:F2}:{b.YPercent:F2}")));
         }
-        // Coordinates are canvas percentages, so 8 distinct aspect shapes cover the 20 fixed profiles.
-        Assert(signatures.Count == 8, $"Expected 8 unique aspect shapes across 20 profiles, got {signatures.Count}");
+        // Coordinates are canvas percentages, so 7 distinct aspect shapes cover the 20 fixed profiles
+        // (1720×1440, 16:9 and ultrawide; 4:3 shapes share one calibrated layout).
+        Assert(signatures.Count == 7, $"Expected 7 unique aspect shapes across 20 profiles, got {signatures.Count}");
         var sameShape = PerspectiveKeymapCatalog.CreateReady(PerspectiveProfileCatalog.FindById("comp-1920x1080")!, baseTemplate);
         Assert(sameShape.Bindings.Zip(l1080.Bindings, (a, b) => Math.Abs(a.XPercent - b.XPercent) < 1e-9 && Math.Abs(a.YPercent - b.YPercent) < 1e-9).All(x => x),
             "Profiles with the same aspect must share the same canvas shape distribution");
@@ -1022,8 +1273,17 @@ try
                    Math.Abs(points43[i].Y * 100 - layout43.Bindings[i].YPercent) < 0.02,
                 $"Transformed XML must match ready layout coords at pin {i}");
         }
-        Assert(points43.Zip(basePoints, (a, b) => Math.Abs(a.X - b.X) > 0.001).Count() >= 10, "4:3 transform must move interior X coordinates");
-        Assert(AttrSeq(transformed43, "MacroInst") != AttrSeq(baseTemplate.SolutionXml, "MacroInst"), "MacroInst normalized points must be adapted for 4:3");
+        Assert(points43.Zip(basePoints, (a, b) => Math.Abs(a.X - b.X) > 0.001).Count() >= 10, "4:3 transform must move the calibrated key coordinates");
+        // Nested switch points close to the anchor follow the calibrated shift (Tab/I Backpage),
+        // far-away children and MacroInst media keys keep their GL FINAL values at 4:3.
+        Assert(transformed43.Contains("Point_X=\"0.030278\" Point_Y=\"0.935185\""), "Tab/I Backpage nested point must follow the calibrated shift");
+        Assert(!transformed43.Contains("Point_X=\"0.063714\" Point_Y=\"0.926177\""), "Base Backpage point must be rewritten for 4:3");
+        Assert(transformed43.Contains("Point_X=\"0.044430\" Point_Y=\"0.752283\""), "Space brake nested point must stay at its base position");
+        Assert(transformed43.Contains("Point_X=\"0.388726\" Point_Y=\"0.295573\""), "Far nested emote point must stay at its base position");
+        Assert(AttrSeq(transformed43, "MacroInst") == AttrSeq(baseTemplate.SolutionXml, "MacroInst"), "Unanchored media MacroInst points must keep their base values at 4:3");
+        var pWide = PerspectiveProfileCatalog.ForSize(2560, 1080);
+        var transformedWide = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, pWide, null, out _, out _);
+        Assert(AttrSeq(transformedWide, "MacroInst") != AttrSeq(baseTemplate.SolutionXml, "MacroInst"), "MacroInst normalized points must spread at ultrawide");
         Assert(AttrSeq(transformed43, "Sensi_X") == AttrSeq(baseTemplate.SolutionXml, "Sensi_X"), "Sensi_X must stay untouched for 4:3");
         Assert(id43 == GameLoopKeymapTransform.SolutionIdFor(p43) && id43 != id169, "4:3 solution id wrong");
 
@@ -1199,6 +1459,54 @@ try
         Assert(Math.Abs(svc.LoadProfileKeymap(pComp1080).Bindings[0].XPercent - compLayout.Bindings[0].XPercent) < 0.01, "Reverting one profile must not touch another");
     });
 
+    Check("MouseAndKeymapService rebases legacy MappingVersion 0 profile layouts onto the calibrated mapping", () =>
+    {
+        var dir = Path.Combine(tempRoot, "legacy-profile-keymaps");
+        var store = new JsonStore(dir);
+        var profile = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        var key = PerspectiveProfileCatalog.StorageKey(profile);
+        var file = $"keymap_profile_{key}.json";
+        var fresh = PerspectiveKeymapCatalog.CreateReady(profile, baseTemplate);
+
+        // Untouched legacy layout: generated by the old horizontal squeeze, no MappingVersion.
+        var legacy = PerspectiveKeymapCatalog.CreateReadyLegacy(profile, baseTemplate);
+        legacy.MappingVersion = 0;
+        var legacyQx = legacy.Bindings[27].XPercent;
+        Assert(Math.Abs(legacyQx - fresh.Bindings[27].XPercent) > 1.0, "Legacy and calibrated Q pin must really differ (test sanity)");
+        store.Save(file, legacy);
+
+        var svc = new MouseAndKeymapService(store, baseKeymapPath);
+        var loaded = svc.LoadProfileKeymap(profile);
+        Assert(loaded.MappingVersion == GameLoopKeymapTransform.MappingVersion, "Migrated layout must carry the current mapping version");
+        for (var i = 0; i < fresh.Bindings.Count; i++)
+            Assert(Math.Abs(loaded.Bindings[i].XPercent - fresh.Bindings[i].XPercent) < 0.011 &&
+                   Math.Abs(loaded.Bindings[i].YPercent - fresh.Bindings[i].YPercent) < 0.011,
+                $"Untouched legacy pin {i} must rebase exactly onto the calibrated default");
+        Assert(GameLoopKeymapTransform.ToOverrides(fresh, loaded).Count == 0, "Untouched migrated layout must equal the calibrated default (no overrides)");
+        var persisted = File.ReadAllText(store.GetPath(file));
+        Assert(persisted.Contains("\"mappingVersion\": 2"), "Migration must be persisted to disk");
+
+        // Customised legacy layout: the user's own pin delta must survive the rebase.
+        var customDir = Path.Combine(tempRoot, "legacy-custom-keymaps");
+        var customStore = new JsonStore(customDir);
+        var customLegacy = PerspectiveKeymapCatalog.CreateReadyLegacy(profile, baseTemplate);
+        customLegacy.MappingVersion = 0;
+        var customQx = customLegacy.Bindings[27].XPercent + 2.5;
+        var customQy = customLegacy.Bindings[27].YPercent - 1.5;
+        customLegacy.Bindings[27].XPercent = customQx;
+        customLegacy.Bindings[27].YPercent = customQy;
+        customStore.Save(file, customLegacy);
+
+        var customLoaded = new MouseAndKeymapService(customStore, baseKeymapPath).LoadProfileKeymap(profile);
+        Assert(customLoaded.MappingVersion == GameLoopKeymapTransform.MappingVersion, "Custom legacy layout must be migrated too");
+        Assert(Math.Abs(customLoaded.Bindings[27].XPercent - (fresh.Bindings[27].XPercent + 2.5)) < 0.011 &&
+               Math.Abs(customLoaded.Bindings[27].YPercent - (fresh.Bindings[27].YPercent - 1.5)) < 0.011,
+            $"User delta must be preserved on Q pin: got ({customLoaded.Bindings[27].XPercent},{customLoaded.Bindings[27].YPercent})");
+        var customOv = GameLoopKeymapTransform.ToOverrides(fresh, customLoaded);
+        Assert(customOv.Count == 1 && customOv[0].Index == 27, $"Expected only the Q override to survive, got {customOv.Count}");
+        Assert(Math.Abs(customLoaded.Bindings[26].XPercent - fresh.Bindings[26].XPercent) < 0.011, "Other legacy pins must rebase to the calibrated default");
+    });
+
     Check("PubgSaveCodec switches HDR+120 to Smooth+120 with no leftover quality and supports separate fields", () =>
     {
         var hdr = BuildSave(8, 8, 5, 5, 1);
@@ -1337,7 +1645,16 @@ try
         Assert(GameLoopResolutionCatalog.FindByResolution(1).Width == 1920 && GameLoopResolutionCatalog.FindByResolution(1).Height == 1080, "1080P size wrong");
         Assert(GameLoopResolutionCatalog.FindByResolution(2).Width == 2560 && GameLoopResolutionCatalog.FindByResolution(2).Height == 1440, "2K size wrong");
         Assert(GameLoopResolutionCatalog.FindBySize(1920, 1080).PubgResolution == 1, "1080P by size wrong");
-        Assert(GameLoopResolutionCatalog.FindBySize(1440, 1080).PubgResolution == 0, "Non-16:9 sizes should map down to SD class");
+        Assert(GameLoopResolutionCatalog.FindBySize(1440, 1080).PubgResolution == 1, "1440x1080 must map to HD 1080P, not 720P");
+        Assert(GameLoopResolutionCatalog.FindBySize(1600, 900).PubgResolution == 1, "1600x900 must map to HD 1080P");
+        Assert(GameLoopResolutionCatalog.FindBySize(2560, 1920).PubgResolution == 2, "2560x1920 must map to Ultra HD 2K");
+        Assert(GameLoopResolutionCatalog.FindBySize(1280, 960).PubgResolution == 0, "1280x960 stays SD 720P");
+        Assert(GameLoopResolutionCatalog.FindForProfile(new DisplayProfile { Width = 1920, Height = 1080, ClarityGear = 1 }).PubgResolution == 2,
+            "4K gear must select Ultra HD 2K");
+        Assert(GameLoopResolutionCatalog.FindForProfile(new DisplayProfile { Width = 1920, Height = 1080, ClarityGear = 2 }).PubgResolution == 2,
+            "2K gear must select Ultra HD 2K");
+        Assert(GameLoopResolutionCatalog.FindForProfile(new DisplayProfile { Width = 2560, Height = 1440 }).PubgResolution == 2,
+            "2560x1440 base resolution must select Ultra HD 2K");
 
         var hd = GameLoopResolutionCatalog.FindByResolution(1);
         var twoK = GameLoopResolutionCatalog.FindByResolution(2);
@@ -1359,9 +1676,25 @@ try
         var r7 = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "AMD Radeon R7 240");
         Assert(!r7.Supported, "Old Radeon R7 240 should still be blocked");
 
-        // Monitor cap is reported honestly (2560×1440 on a 1920×1080 desktop, but not on a 1440p desktop).
-        Assert(GameLoopResolutionCatalog.MonitorCapWarning(2560, 1440, 1920, 1080) != null, "2K on a 1080p desktop must report the display cap");
-        Assert(GameLoopResolutionCatalog.MonitorCapWarning(2560, 1440, 2560, 1440) == null, "2K on a 1440p desktop must not warn");
+        // Desktop note: 2K/4K larger than the Windows desktop is still written explicitly and rendered
+        // via the virtual display; only the visible window is bounded by the desktop.
+        var profile2K = new DisplayProfile { Width = 2560, Height = 1440 };
+        var note1080 = GameLoopResolutionCatalog.DesktopWindowNote(profile2K, 16.0 / 9.0, 1920, 1080);
+        Assert(note1080 != null && note1080.Contains("Desktop note") && note1080.Contains("virtual display") &&
+               note1080.Contains("2560×1440") && note1080.Contains("Ultra HD 2K"),
+            $"2K on a 1080p desktop must explain explicit write and virtual display, got: {note1080}");
+        Assert(GameLoopResolutionCatalog.DesktopWindowNote(profile2K, 16.0 / 9.0, 2560, 1440) == null, "2K on a 1440p desktop must not warn");
+
+        var note43 = GameLoopResolutionCatalog.DesktopWindowNote(profile2K, 4.0 / 3.0, 1440, 1080);
+        Assert(note43 != null && note43.Contains("2560×1920") && note43.Contains("Ultra HD 2K"),
+            $"2K on a 4:3 canvas must state 2560×1920 + Ultra HD 2K, got: {note43}");
+
+        var profile4K = new DisplayProfile { Width = 1920, Height = 1080, ClarityGear = 1 };
+        var note4K = GameLoopResolutionCatalog.DesktopWindowNote(profile4K, 16.0 / 9.0, 1920, 1080);
+        Assert(note4K != null && note4K.Contains("3840×2160") && note4K.Contains("4K") && note4K.Contains("Ultra HD 2K"),
+            $"4K gear on a 1080p desktop must state 3840×2160 + 4K + Ultra HD 2K, got: {note4K}");
+        Assert(GameLoopResolutionCatalog.DesktopWindowNote(new DisplayProfile { Width = 1440, Height = 1080 }, 4.0 / 3.0, 1440, 1080) == null,
+            "A 1440×1080 request that fits the desktop must not warn");
         Assert(GameLoopDisplayMapping.ClarityForProfile(2, 1920, 1080) == 2 && GameLoopDisplayMapping.ClarityForProfile(0, 1920, 1080) == 3,
             "Clarity gear override must beat resolution-derived clarity only when set");
     });
@@ -1448,9 +1781,10 @@ try
         Assert(blockedWarnings.Any(w => w.Contains("GTX 1060")), "Blocked 2K warning missing");
 
         var capWarnings = UnifiedOptimizationPlanner.BuildWarnings(pending, pendingWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true, 1920, 1080);
-        Assert(capWarnings.Any(w => w.Contains("Display cap")), "Monitor display-cap warning missing for 2K on a 1080p desktop");
+        Assert(capWarnings.Any(w => w.Contains("Desktop note")), "Desktop window note missing for 2K on a 1080p desktop");
         var manualGearWarnings = UnifiedOptimizationPlanner.BuildWarnings(gearPending, savedWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true, 3840, 2160);
         Assert(manualGearWarnings.Any(w => w.Contains("clarity gear is set manually")), "Manual clarity gear warning missing");
+        Assert(manualGearWarnings.Any(w => w.Contains("3840×2160") && w.Contains("Ultra HD 2K")), "Manual gear warning must show target size and Gaming Resolution");
     });
 
     Check("Quick display presets never expose 4K and QAuto keeps emulator profile separate", () =>
@@ -2070,9 +2404,256 @@ try
             "Zip slip entry must be rejected");
         Assert(unsafeError.Contains("unsafe path", StringComparison.OrdinalIgnoreCase), "Unsafe path error expected: " + unsafeError);
 
-        var script = DeltaUpdateService.BuildApplyScript(prepared, Path.Combine(patchRoot, "install'dir"), 1234, Path.Combine(patchRoot, "apply.log"));
+        var quotedInstall = Path.Combine(patchRoot, "install'dir");
+        Directory.CreateDirectory(quotedInstall);
+        var script = DeltaUpdateService.BuildApplyScript(prepared, quotedInstall, 1234, Path.Combine(patchRoot, "apply.log"));
         Assert(script.Contains("install''dir'") && script.Contains("Assets\\note.txt") && script.Contains("$waitPid = 1234"),
             "Apply script must quote paths and wait for the app process");
+    });
+
+    Check("DeltaUpdateService applies patch, backs up files, preserves user files and blocks double apply", () =>
+    {
+        var work = Path.Combine(tempRoot, "apply_ok");
+        var install = Path.Combine(work, "install");
+        Directory.CreateDirectory(install);
+        File.WriteAllText(Path.Combine(install, "a.txt"), "old-a");
+        File.WriteAllText(Path.Combine(install, "obsolete.txt"), "old-obsolete");
+        File.WriteAllText(Path.Combine(install, "user.txt"), "keep-me");
+        var zip = BuildPatchZipForTest(work, "ok.zip", "3.1.3", "3.2.0",
+            [("a.txt", "new-a"), ("added.txt", "new-file")], ["obsolete.txt"]);
+        Assert(DeltaUpdateService.TryPreparePatch(zip, Path.Combine(work, "staging"), new Version(3, 1, 3), new Version(3, 2, 0), out var prepared, out var error),
+            "Valid patch must prepare: " + error);
+
+        var first = RunApplyForTest(work, prepared!, install);
+        Assert(first.Code == 0, $"Patch apply must succeed (exit {first.Code}): {first.Log}");
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "new-a", "Changed file was not applied");
+        Assert(File.ReadAllText(Path.Combine(install, "added.txt")) == "new-file", "Added file was not copied");
+        Assert(!File.Exists(Path.Combine(install, "obsolete.txt")), "Removed file still exists");
+        Assert(File.ReadAllText(Path.Combine(install, "user.txt")) == "keep-me", "Unrelated user file must be preserved");
+        Assert(File.Exists(Path.Combine(work, "staging", "_backup", "a.txt")) &&
+               File.ReadAllText(Path.Combine(work, "staging", "_backup", "a.txt")) == "old-a",
+            "Original changed file must be backed up");
+        Assert(File.Exists(Path.Combine(work, "staging", "_backup", "obsolete.txt")),
+            "Original removed file must be backed up");
+        Assert(File.Exists(Path.Combine(install, DeltaUpdateService.MarkerFileName)), "Update marker must be written after apply");
+        Assert(first.Log.Contains("OK", StringComparison.Ordinal), "Apply log must contain OK");
+
+        File.WriteAllText(Path.Combine(install, "a.txt"), "user-edited-after-update");
+        var second = RunApplyForTest(work, prepared!, install);
+        Assert(second.Code == 0, $"Double apply must exit 0 (exit {second.Code}): {second.Log}");
+        Assert(second.Log.Contains("ALREADY APPLIED", StringComparison.Ordinal), "Double apply must be detected: " + second.Log);
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "user-edited-after-update",
+            "Double apply must not overwrite already-updated files");
+    });
+
+    Check("DeltaUpdateService blocks wrong base version, missing source, modified source and unsafe target paths", () =>
+    {
+        var work = Path.Combine(tempRoot, "apply_guard");
+        var install = Path.Combine(work, "install");
+        Directory.CreateDirectory(install);
+        File.WriteAllText(Path.Combine(install, "a.txt"), "old-a");
+
+        var wrongBaseZip = BuildPatchZipForTest(work, "wrongbase.zip", "3.1.2", "3.2.0", [("a.txt", "new-a")]);
+        Assert(!DeltaUpdateService.TryPreparePatch(wrongBaseZip, Path.Combine(work, "stg_wrong"), new Version(3, 1, 3), new Version(3, 2, 0), out _, out var baseError),
+            "Wrong base version must be rejected");
+        Assert(baseError.Contains("base version", StringComparison.OrdinalIgnoreCase), "Wrong base error expected: " + baseError);
+
+        var missingZip = BuildPatchZipForTest(work, "missing.zip", "3.1.3", "3.2.0", [("a.txt", "new-a"), ("missing.txt", "x")]);
+        Assert(DeltaUpdateService.TryPreparePatch(missingZip, Path.Combine(work, "stg_missing"), new Version(3, 1, 3), new Version(3, 2, 0), out var missingPrepared, out var missingError),
+            "Missing-source fixture must prepare: " + missingError);
+        File.Delete(Path.Combine(missingPrepared!.StagingDirectory, "missing.txt"));
+        var missingRun = RunApplyForTest(work, missingPrepared, install);
+        Assert(missingRun.Code == 1, $"Missing source must fail (exit {missingRun.Code}): {missingRun.Log}");
+        Assert(missingRun.Log.Contains("ROLLED BACK", StringComparison.Ordinal), "Missing source must roll back: " + missingRun.Log);
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "old-a", "Rollback after missing source must restore overwritten file");
+        Assert(!File.Exists(Path.Combine(install, DeltaUpdateService.MarkerFileName)), "Failed apply must not write marker");
+
+        var modifiedZip = BuildPatchZipForTest(work, "modified.zip", "3.1.3", "3.2.0", [("a.txt", "new-a")]);
+        Assert(DeltaUpdateService.TryPreparePatch(modifiedZip, Path.Combine(work, "stg_modified"), new Version(3, 1, 3), new Version(3, 2, 0), out var modifiedPrepared, out var modifiedError),
+            "Modified-source fixture must prepare: " + modifiedError);
+        File.WriteAllText(Path.Combine(modifiedPrepared!.StagingDirectory, "a.txt"), "tampered-after-prepare");
+        var modifiedRun = RunApplyForTest(work, modifiedPrepared, install);
+        Assert(modifiedRun.Code == 1, $"Modified staged source must fail (exit {modifiedRun.Code}): {modifiedRun.Log}");
+        Assert(modifiedRun.Log.Contains("Source hash mismatch", StringComparison.Ordinal), "Modified source hash must be detected: " + modifiedRun.Log);
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "old-a", "Modified source must not overwrite target");
+
+        var unsafePatch = new PreparedPatch { StagingDirectory = Path.Combine(work, "stg_missing"), Files = ["../evil.txt"], TargetVersion = "3.2.0", BaseVersion = "3.1.3" };
+        Assert(!DeltaUpdateService.TryValidateApplyTarget(unsafePatch, install, out var unsafeError), "Parent traversal target must be rejected");
+        Assert(unsafeError.Contains("unsafe", StringComparison.OrdinalIgnoreCase), "Unsafe target error expected: " + unsafeError);
+        var escaped = false;
+        try { DeltaUpdateService.BuildApplyScript(unsafePatch, install, 0, Path.Combine(work, "unsafe.log"), waitForProcess: false, relaunch: false); }
+        catch (ArgumentException) { escaped = true; }
+        Assert(escaped, "BuildApplyScript must throw on unsafe target paths");
+        Assert(!File.Exists(Path.Combine(work, "evil.txt")), "Nothing may be written outside the install directory");
+
+        var absolutePatch = new PreparedPatch { StagingDirectory = Path.Combine(work, "stg_missing"), RemovedFiles = ["C:\\Windows\\evil.txt"], TargetVersion = "3.2.0", BaseVersion = "3.1.3" };
+        Assert(!DeltaUpdateService.TryValidateApplyTarget(absolutePatch, install, out _), "Absolute target path must be rejected");
+        Assert(!DeltaUpdateService.TryValidateApplyTarget(unsafePatch, Path.Combine(work, "no-such-install"), out _), "Missing install directory must be rejected");
+    });
+
+    Check("DeltaUpdateService rolls back overwritten and newly added files when a target file is locked", () =>
+    {
+        var work = Path.Combine(tempRoot, "apply_locked");
+        var install = Path.Combine(work, "install");
+        Directory.CreateDirectory(install);
+        File.WriteAllText(Path.Combine(install, "a.txt"), "old-a");
+        File.WriteAllText(Path.Combine(install, "locked.dll"), "old-locked");
+        File.WriteAllText(Path.Combine(install, "user.txt"), "keep-me");
+        var zip = BuildPatchZipForTest(work, "locked.zip", "3.1.3", "3.2.0",
+            [("a.txt", "new-a"), ("new.txt", "new-file"), ("locked.dll", "new-locked")]);
+        Assert(DeltaUpdateService.TryPreparePatch(zip, Path.Combine(work, "staging"), new Version(3, 1, 3), new Version(3, 2, 0), out var prepared, out var error),
+            "Locked fixture must prepare: " + error);
+
+        int code;
+        string log;
+        using (var lockStream = new FileStream(Path.Combine(install, "locked.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (code, log) = RunApplyForTest(work, prepared!, install, retryCount: 1, retryDelayMs: 10);
+        }
+        Assert(code == 1, $"Locked target must fail with rollback (exit {code}): {log}");
+        Assert(log.Contains("ROLLED BACK", StringComparison.Ordinal), "Locked target must log rollback: " + log);
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "old-a", "Overwritten file must be restored");
+        Assert(File.ReadAllText(Path.Combine(install, "locked.dll")) == "old-locked", "Locked file must keep original content");
+        Assert(!File.Exists(Path.Combine(install, "new.txt")), "Newly added file must be removed during rollback");
+        Assert(File.ReadAllText(Path.Combine(install, "user.txt")) == "keep-me", "User file must remain untouched");
+        Assert(!File.Exists(Path.Combine(install, DeltaUpdateService.MarkerFileName)), "Failed apply must not write marker");
+    });
+
+    Check("DeltaUpdateService restores removed files during rollback and excludes concurrent apply via mutex", () =>
+    {
+        var work = Path.Combine(tempRoot, "apply_remove");
+        var install = Path.Combine(work, "install");
+        Directory.CreateDirectory(install);
+        File.WriteAllText(Path.Combine(install, "a.txt"), "old-a");
+        File.WriteAllText(Path.Combine(install, "obsolete.txt"), "old-obsolete");
+        File.WriteAllText(Path.Combine(install, "locked-remove.txt"), "old-locked-remove");
+        var zip = BuildPatchZipForTest(work, "remove.zip", "3.1.3", "3.2.0",
+            [("a.txt", "new-a")], ["obsolete.txt", "locked-remove.txt"]);
+        Assert(DeltaUpdateService.TryPreparePatch(zip, Path.Combine(work, "staging"), new Version(3, 1, 3), new Version(3, 2, 0), out var prepared, out var error),
+            "Remove fixture must prepare: " + error);
+
+        int code;
+        string log;
+        using (var lockStream = new FileStream(Path.Combine(install, "locked-remove.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            (code, log) = RunApplyForTest(work, prepared!, install, retryCount: 1, retryDelayMs: 10);
+        }
+        Assert(code == 1, $"Locked remove must fail (exit {code}): {log}");
+        Assert(log.Contains("ROLLED BACK", StringComparison.Ordinal), "Locked remove must roll back: " + log);
+        Assert(File.ReadAllText(Path.Combine(install, "a.txt")) == "old-a", "Changed file must be restored after remove failure");
+        Assert(File.Exists(Path.Combine(install, "obsolete.txt")) && File.ReadAllText(Path.Combine(install, "obsolete.txt")) == "old-obsolete",
+            "Removed file must be restored during rollback");
+        Assert(File.Exists(Path.Combine(install, "locked-remove.txt")), "Locked remove file must still exist");
+
+        var work2 = Path.Combine(tempRoot, "apply_mutex");
+        var install2 = Path.Combine(work2, "install");
+        Directory.CreateDirectory(install2);
+        File.WriteAllText(Path.Combine(install2, "a.txt"), "old-a");
+        var zip2 = BuildPatchZipForTest(work2, "mutex.zip", "3.1.3", "3.2.0", [("a.txt", "new-a")]);
+        Assert(DeltaUpdateService.TryPreparePatch(zip2, Path.Combine(work2, "staging"), new Version(3, 1, 3), new Version(3, 2, 0), out var prepared2, out var error2),
+            "Mutex fixture must prepare: " + error2);
+
+        var mutex = new Mutex(true, DeltaUpdateService.ApplyMutexName, out var createdNew);
+        var released = false;
+        try
+        {
+            Assert(createdNew, "Test could not acquire apply mutex");
+            var busy = RunApplyForTest(work2, prepared2!, install2);
+            Assert(busy.Code == 3, $"Concurrent apply must exit 3 (exit {busy.Code}): {busy.Log}");
+            Assert(busy.Log.Contains("ANOTHER UPDATE IS ALREADY RUNNING", StringComparison.Ordinal), "Concurrent apply must be logged: " + busy.Log);
+            Assert(File.ReadAllText(Path.Combine(install2, "a.txt")) == "old-a", "Concurrent apply must not touch files");
+            mutex.ReleaseMutex();
+            released = true;
+            var free = RunApplyForTest(work2, prepared2!, install2);
+            Assert(free.Code == 0, $"Apply after mutex release must succeed (exit {free.Code}): {free.Log}");
+            Assert(File.ReadAllText(Path.Combine(install2, "a.txt")) == "new-a", "Apply after mutex release must update files");
+        }
+        finally
+        {
+            if (!released)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+            mutex.Dispose();
+        }
+    });
+
+    Check("make-patch.ps1 generates patches for three bases and UpdateService selects the matching base", () =>
+    {
+        var repoRoot = FindRepoRoot();
+        var makePatch = Path.Combine(repoRoot, "scripts", "make-patch.ps1");
+        var work = Path.Combine(tempRoot, "multibase");
+        var newPayload = Path.Combine(work, "new-payload");
+        Directory.CreateDirectory(Path.Combine(newPayload, "Assets"));
+        File.WriteAllText(Path.Combine(newPayload, "Assets", "app.txt"), "new-app");
+        File.WriteAllText(Path.Combine(newPayload, "NitroTac.exe"), "new-exe");
+
+        var bases = new[] { "3.1.1", "3.1.2", "3.1.3" };
+        var specs = new List<string>();
+        foreach (var baseVersion in bases)
+        {
+            var oldPayload = Path.Combine(work, "base-" + baseVersion);
+            Directory.CreateDirectory(Path.Combine(oldPayload, "Assets"));
+            File.WriteAllText(Path.Combine(oldPayload, "Assets", "app.txt"), "old-app-" + baseVersion);
+            File.WriteAllText(Path.Combine(oldPayload, "NitroTac.exe"), "old-exe-" + baseVersion);
+            File.WriteAllText(Path.Combine(oldPayload, "legacy.dll"), "old-legacy-" + baseVersion);
+            var outZip = Path.Combine(work, $"NITRO_TAC_{baseVersion}_to_3.2.0_patch.zip");
+            specs.Add($"{baseVersion}|{oldPayload}|{outZip}");
+        }
+        var runner = Path.Combine(work, "run-make-patch.ps1");
+        var baseArray = string.Join(", ", specs.Select(s => "'" + s.Replace("'", "''") + "'"));
+        File.WriteAllText(runner,
+            $"& '{makePatch.Replace("'", "''")}' -NewPayload '{newPayload}' -Version '3.2.0' -BasePayloads @({baseArray})",
+            new UTF8Encoding(false));
+        var run = RunProcess(PowerShellExe(), $"-NoProfile -ExecutionPolicy Bypass -File \"{runner}\"", 60000);
+        Assert(run.Code == 0, $"make-patch.ps1 multi-base failed (exit {run.Code}): {run.Output}");
+
+        var patchAssets = new List<object>();
+        foreach (var baseVersion in bases)
+        {
+            var zip = Path.Combine(work, $"NITRO_TAC_{baseVersion}_to_3.2.0_patch.zip");
+            Assert(File.Exists(zip), "Missing patch for base " + baseVersion);
+            Assert(DeltaUpdateService.TryPreparePatch(zip, Path.Combine(work, "stg-" + baseVersion), Version.Parse(baseVersion), new Version(3, 2, 0), out var prepared, out var error),
+                $"Patch for {baseVersion} must validate: {error}");
+            Assert(prepared!.BaseVersion == baseVersion && prepared.TargetVersion == "3.2.0", "Patch version metadata mismatch");
+            Assert(prepared.RemovedFiles.Contains("legacy.dll"), "Removed file must be listed in multi-base patch");
+            var wrongBase = bases.First(b => b != baseVersion);
+            Assert(!DeltaUpdateService.TryPreparePatch(zip, Path.Combine(work, "stg-wrong-" + baseVersion), Version.Parse(wrongBase), new Version(3, 2, 0), out _, out _),
+                $"Patch for {baseVersion} must be rejected for base {wrongBase}");
+            patchAssets.Add(new
+            {
+                name = Path.GetFileName(zip),
+                browser_download_url = "https://example.test/" + Path.GetFileName(zip),
+                size = new FileInfo(zip).Length
+            });
+        }
+
+        var assets = new List<object>
+        {
+            new { name = "NITRO_TAC_3.2.0_Setup.exe", browser_download_url = "https://example.test/setup.exe", size = 123456 },
+            new { name = "SHA256SUMS.txt", browser_download_url = "https://example.test/SHA256SUMS.txt", size = 200 }
+        };
+        assets.AddRange(patchAssets);
+        var releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v3.2.0",
+            name = "NITRO TAC 3.2.0",
+            body = "notes",
+            html_url = "https://example.test/release",
+            published_at = "2026-12-24T00:00:00Z",
+            draft = false,
+            prerelease = false,
+            assets
+        });
+        var check = UpdateService.EvaluateLatest(releaseJson, new Version(3, 1, 2));
+        Assert(check.Success && check.UpdateAvailable && check.Release != null, "Release with three patches must parse");
+        Assert(check.Release!.Patches.Count == 3, "All three patch assets must be parsed");
+        foreach (var baseVersion in bases)
+        {
+            var match = check.Release.FindPatchFor(Version.Parse(baseVersion));
+            Assert(match != null && match.Asset.Name == $"NITRO_TAC_{baseVersion}_to_3.2.0_patch.zip", "App did not select the patch for base " + baseVersion);
+        }
+        Assert(check.Release.FindPatchFor(new Version(3, 1, 0)) == null, "Unknown base version must not select a patch");
     });
 
     Check("MusicSettings clamps volume, steps by 10 percent and enables playback by default", () =>

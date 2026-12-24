@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <Version>3.3.0</Version>
+    <Company>NITRO TAC</Company>
+    <Product>NITRO TAC</Product>
+    <Authors>NITRO TAC</Authors>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>8.0-minimum</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+</Project>

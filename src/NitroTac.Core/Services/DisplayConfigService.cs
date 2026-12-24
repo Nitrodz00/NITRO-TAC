@@ -94,7 +94,7 @@ public sealed class DisplayConfigService
         return diffs;
     }
 
-    public DisplayApplyResult Apply(DisplayProfile profile, GameLoopInstallInfo install, bool createBackup = true, bool applyAspect = false, bool enableAdb = false)
+    public DisplayApplyResult Apply(DisplayProfile profile, GameLoopInstallInfo install, bool createBackup = true, bool applyAspect = false, bool enableAdb = false, double? canvasAspect = null)
     {
         profile.Normalize();
         var previous = LoadProfile();
@@ -163,12 +163,12 @@ public sealed class DisplayConfigService
             notes.Add("Saved locally (GameLoop not detected — preview mode safe).");
         }
 
-        // 2. Sync real GameLoop 7.x Configs.db (resolution, clarity, FPS; aspect stays with the Perspective profile)
+        // 2. Sync real GameLoop 7.x Configs.db (clarity gear + explicit aspect-aware target size, FPS; aspect stays with the Perspective profile)
         var dbApplied = true;
         var dbSvc = new GameLoopConfigsDbService();
         if (dbSvc.Exists)
         {
-            dbApplied = dbSvc.ApplyDisplaySettings(profile, out var dbNote, applyAspect);
+            dbApplied = dbSvc.ApplyDisplaySettings(profile, out var dbNote, applyAspect, canvasAspect);
             notes.Add(dbNote);
         }
 

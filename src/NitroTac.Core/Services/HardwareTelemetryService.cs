@@ -69,7 +69,7 @@ public sealed class HardwareTelemetryService : IDisposable
                 }
                 if (_gpuCounters.Count == 0)
                 {
-                    PdhCloseQuery(_gpuQuery);
+                    _ = PdhCloseQuery(_gpuQuery);
                     _gpuQuery = IntPtr.Zero;
                 }
             }
@@ -112,7 +112,7 @@ public sealed class HardwareTelemetryService : IDisposable
     {
         if (_gpuQuery != IntPtr.Zero)
         {
-            try { PdhCloseQuery(_gpuQuery); } catch { }
+            try { _ = PdhCloseQuery(_gpuQuery); } catch { }
             _gpuQuery = IntPtr.Zero;
             _gpuCounters.Clear();
         }

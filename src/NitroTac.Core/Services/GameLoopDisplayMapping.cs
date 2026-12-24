@@ -61,6 +61,16 @@ public static class GameLoopDisplayMapping
         _ => "16:9"
     };
 
+    /// <summary>Numeric aspect ratio for an aspect id (used to grow 2K/4K targets to the Window canvas).</summary>
+    public static double AspectRatioFor(string? mode) => NormalizeAspectId(mode) switch
+    {
+        AspectIpad43 => 4.0 / 3.0,
+        AspectIpadPro11 => 3.0 / 2.0,
+        AspectTablet1610 => 16.0 / 10.0,
+        AspectUltrawide219 => 21.0 / 9.0,
+        _ => 16.0 / 9.0
+    };
+
     /// <summary>
     /// Maps a width/height aspect ratio onto one of GameLoop's supported aspect presets.
     /// Returns null when the ratio does not closely match a GameLoop preset, so an unsupported
@@ -133,11 +143,49 @@ public static class GameLoopDisplayMapping
     /// <summary>PUBG per-game "Gaming Resolution" value: 0=SD 720P, 1=HD 1080P, 2=Ultra HD 2K.</summary>
     public static int PubgResolutionFor(int width, int height)
     {
+        // Tier follows the base width so non-16:9 canvases (4:3, 3:2, 16:10, 21:9) keep the
+        // same pixel-density class instead of collapsing to 720P/1080P.
         if (width <= 1280 || height <= 720) return 0;
-        if (width == 3840 || height == 2160) return 2;
-        if (width == 2560 || height == 1440) return 2;
-        if (height <= 1080) return 1;
-        return 2;
+        if (width >= 2560) return 2;
+        return 1;
+    }
+
+    /// <summary>
+    /// Gaming Resolution for a profile: an explicit Quality gear (4K/2K/1080p/900p/720p) wins over
+    /// the base resolution tile; Auto derives from the base resolution.
+    /// </summary>
+    public static int PubgResolutionForProfile(int clarityGear, int width, int height)
+    {
+        if (clarityGear is >= 1 and <= 5)
+        {
+            var (gw, gh) = ClarityDimensions(clarityGear);
+            return PubgResolutionFor(gw, gh);
+        }
+        return PubgResolutionFor(width, height);
+    }
+
+    /// <summary>
+    /// Target virtual-display size written to GameLoop for a profile. The tier width comes from the
+    /// explicit Quality gear (2560 for 2K, 3840 for 4K, …) or the base resolution when Auto; the
+    /// height is adapted to the selected Window aspect so the emulator grows on every perspective
+    /// (16:9 2K → 2560×1440, 4:3 2K → 2560×1920, 4K 4:3 → 3840×2880, …). Even height keeps
+    /// GameLoop's virtual-display dimensions clean.
+    /// </summary>
+    public static (int Width, int Height) TargetDimensions(int clarityGear, int width, int height, double? aspect = null)
+    {
+        int baseW, baseH;
+        if (clarityGear is >= 1 and <= 5)
+            (baseW, baseH) = ClarityDimensions(clarityGear);
+        else
+            (baseW, baseH) = (width, height);
+        if (baseW <= 0 || baseH <= 0) return (baseW, baseH);
+        if (!aspect.HasValue || aspect.Value <= 0) return (baseW, baseH);
+
+        var baseAspect = (double)baseW / baseH;
+        if (Math.Abs(aspect.Value - baseAspect) / baseAspect <= 0.02) return (baseW, baseH);
+        var targetH = (int)(Math.Round(baseW / aspect.Value / 2.0) * 2.0);
+        if (targetH < 2) targetH = 2;
+        return (baseW, targetH);
     }
 
     public static string PubgResolutionLabel(int value) => value switch
@@ -145,6 +193,14 @@ public static class GameLoopDisplayMapping
         0 => "720P",
         1 => "1080P",
         _ => "2K"
+    };
+
+    /// <summary>Labels exactly as GameLoop's Game settings → PUBG MOBILE menu shows them.</summary>
+    public static string PubgResolutionMenuLabel(int value) => value switch
+    {
+        0 => "SD 720P",
+        1 => "HD 1080P",
+        _ => "Ultra HD 2K"
     };
 
     /// <summary>PUBG per-game graphics value. null = Auto (property omitted so the game decides).</summary>

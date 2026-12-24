@@ -1,12 +1,13 @@
 #define MyAppName "NITRO TAC"
+; Version values come from Directory.Build.props via /D switches (scripts/get-version.ps1).
 #ifndef MyAppVersion
-  #define MyAppVersion "3.2.0"
+  #error MyAppVersion is required. Build through scripts/qa-release.ps1 or pass /DMyAppVersion from Directory.Build.props.
 #endif
 #ifndef MyAppShortVersion
-  #define MyAppShortVersion "3.2.0"
+  #error MyAppShortVersion is required. Pass /DMyAppShortVersion from Directory.Build.props.
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "3.2.0.0"
+  #error MyAppVersion4 is required. Pass /DMyAppVersion4 from Directory.Build.props.
 #endif
 #ifndef MyPrivilegesRequired
   #define MyPrivilegesRequired "admin"

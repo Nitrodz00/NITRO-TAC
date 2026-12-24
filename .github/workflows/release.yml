@@ -24,115 +24,62 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Verify tag matches project version
+      - name: Verify version against tag and single source
         shell: pwsh
         run: |
-          $tagVersion = "$env:GITHUB_REF_NAME".TrimStart('v')
-          [xml]$app = Get-Content src/NitroTac.App/NitroTac.App.csproj
-          [xml]$core = Get-Content src/NitroTac.Core/NitroTac.Core.csproj
-          $appVersion = [string]$app.Project.PropertyGroup.Version
-          $coreVersion = [string]$core.Project.PropertyGroup.Version
-          Write-Host "Tag=$tagVersion App=$appVersion Core=$coreVersion"
-          if ($appVersion -ne $tagVersion -or $coreVersion -ne $tagVersion) {
-            throw "Version mismatch: tag is $tagVersion but project versions are App=$appVersion, Core=$coreVersion."
-          }
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path "Directory.Build.props")) { throw "Directory.Build.props is missing" }
+          & "scripts/verify-version.ps1" -ExpectedVersion $env:GITHUB_REF_NAME
 
-      - name: Build application
+      - name: QA release gate
         shell: pwsh
         run: |
-          dotnet build src/NitroTac.App/NitroTac.App.csproj -c Release --nologo
+          & "scripts/qa-release.ps1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build and run console tests
+      - name: Build incremental patches for the last three supported base versions
         shell: pwsh
         run: |
-          dotnet build tests/NitroTac.Tests/NitroTac.Tests.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet run --project tests/NitroTac.Tests/NitroTac.Tests.csproj -c Release --no-build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Publish self-contained win-x64 payload
-        shell: pwsh
-        run: |
-          dotnet publish src/NitroTac.App/NitroTac.App.csproj -c Release -r win-x64 --self-contained true -o staging/installer/NitroTac --nologo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $required = @(
-            "staging/installer/NitroTac/NitroTac.exe",
-            "staging/installer/NitroTac/Assets/app-icon.ico",
-            "staging/installer/NitroTac/Assets/Keymaps/com.tencent.ig.keymap.xml",
-            "staging/installer/NitroTac/Assets/Audio/pubg-theme.mp3"
-          )
-          foreach ($path in $required) {
-            if (-not (Test-Path $path)) { throw "Published payload is missing $path" }
-          }
-
-      - name: Build previous payload and incremental patch
-        shell: pwsh
-        run: |
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
-          $prevTag = git describe --tags --abbrev=0 HEAD^ 2>$null
-          if ($LASTEXITCODE -ne 0 -or -not $prevTag -or $prevTag -notmatch '^v\d+\.\d+\.\d+') {
-            Write-Host "No previous version tag found; skipping incremental patch."
+          $version = (& "scripts/get-version.ps1").Trim()
+          $tags = @(git tag --list 'v*' --sort=-version:refname |
+            Where-Object { $_ -match '^v\d+\.\d+\.\d+$' -and $_.TrimStart('v') -ne $version } |
+            Select-Object -First 3)
+          if ($tags.Count -eq 0) {
+            Write-Host "No previous version tags found; skipping incremental patches."
             exit 0
           }
-          $baseVersion = $prevTag.TrimStart('v')
-          Write-Host "Generating incremental patch from $baseVersion to $version"
-          git archive --format=zip -o prev-payload.zip $prevTag
-          if ($LASTEXITCODE -ne 0) { throw "git archive $prevTag failed" }
-          $prevSrc = Join-Path $env:RUNNER_TEMP "nitro-prev-src"
-          if (Test-Path $prevSrc) { Remove-Item $prevSrc -Recurse -Force }
-          Expand-Archive -Path prev-payload.zip -DestinationPath $prevSrc -Force
-          dotnet publish (Join-Path $prevSrc "src/NitroTac.App/NitroTac.App.csproj") -c Release -r win-x64 --self-contained true -o "staging/prev-payload/NitroTac" --nologo
-          if ($LASTEXITCODE -ne 0) { throw "Publishing previous payload $prevTag failed" }
-          $patchName = "NITRO_TAC_${baseVersion}_to_${version}_patch.zip"
-          pwsh -NoProfile -File "scripts/make-patch.ps1" -OldPayload "staging/prev-payload/NitroTac" -NewPayload "staging/installer/NitroTac" -BaseVersion $baseVersion -Version $version -OutputZip (Join-Path "dist" $patchName)
+          $specs = @()
+          foreach ($tag in $tags) {
+            $baseVersion = $tag.TrimStart('v')
+            Write-Host "Preparing incremental patch base $baseVersion -> $version ($tag)"
+            $archive = Join-Path $env:RUNNER_TEMP "nitro-prev-$baseVersion.zip"
+            git archive --format=zip -o $archive $tag
+            if ($LASTEXITCODE -ne 0) { throw "git archive $tag failed" }
+            $prevSrc = Join-Path $env:RUNNER_TEMP "nitro-prev-src-$baseVersion"
+            if (Test-Path $prevSrc) { Remove-Item $prevSrc -Recurse -Force }
+            Expand-Archive -Path $archive -DestinationPath $prevSrc -Force
+            $prevOut = "staging/prev-payload/$baseVersion/NitroTac"
+            if (Test-Path $prevOut) { Remove-Item $prevOut -Recurse -Force }
+            dotnet publish (Join-Path $prevSrc "src/NitroTac.App/NitroTac.App.csproj") -c Release -r win-x64 --self-contained true -o $prevOut --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Publishing previous payload $tag failed" }
+            $patchPath = Join-Path "dist" "NITRO_TAC_${baseVersion}_to_${version}_patch.zip"
+            $specs += "$baseVersion|$prevOut|$patchPath"
+          }
+          & "scripts/make-patch.ps1" -NewPayload "staging/installer/NitroTac" -Version $version -BasePayloads $specs
           if ($LASTEXITCODE -ne 0) { throw "Incremental patch generation failed" }
-
-      - name: Build EXE installer
-        shell: pwsh
-        run: |
-          function Find-Iscc {
-            $candidates = @(
-              "${env:ProgramFiles}\Inno Setup 7\ISCC.exe",
-              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
-              "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
-              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            )
-            foreach ($candidate in $candidates) {
-              if ($candidate -and (Test-Path $candidate)) { return $candidate }
-            }
-            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-            if ($cmd) { return $cmd.Source }
-            return $null
-          }
-          $iscc = Find-Iscc
-          if (-not $iscc) {
-            Write-Host "Inno Setup 7 not found; downloading the official installer..."
-            $setup = Join-Path $env:RUNNER_TEMP "innosetup-7.1.1-x64.exe"
-            Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe" -OutFile $setup
-            $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait -PassThru
-            if ($proc.ExitCode -ne 0) { throw "Inno Setup 7 installer failed with exit code $($proc.ExitCode)" }
-            $iscc = Find-Iscc
-          }
-          if (-not $iscc) { throw "Inno Setup 7 compiler (ISCC.exe) was not found." }
-          Write-Host "Using Inno Setup compiler: $iscc"
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
-          $version4 = if ($version.Split('.').Count -eq 3) { "$version.0" } else { $version }
-          & $iscc "/DMyAppVersion=$version" "/DMyAppShortVersion=$version" "/DMyAppVersion4=$version4" "installer\NITRO_TAC.iss"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Prepare release assets
         shell: pwsh
         run: |
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $version = (& "scripts/get-version.ps1").Trim()
           $expectedName = "NITRO_TAC_${version}_Setup.exe"
           $installer = Get-Item -Path (Join-Path "dist" $expectedName) -ErrorAction SilentlyContinue
           if (-not $installer) { throw "Installer $expectedName was not produced in dist\" }
           $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
           $sums = @("$hash  $($installer.Name)")
           Write-Host "Installer=$($installer.Name) SHA256=$hash"
-          $patch = Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($patch) {
+          $patches = @(Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Sort-Object Name)
+          foreach ($patch in $patches) {
             $patchHash = (Get-FileHash -Algorithm SHA256 $patch.FullName).Hash.ToLowerInvariant()
             $sums += "$patchHash  $($patch.Name)"
             Write-Host "Patch=$($patch.Name) SHA256=$patchHash Size=$($patch.Length)"
@@ -147,12 +94,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $version = (& "scripts/get-version.ps1").Trim()
           $installer = Get-Item -Path (Join-Path "dist" "NITRO_TAC_${version}_Setup.exe") -ErrorAction SilentlyContinue
           if (-not $installer) { throw "Installer NITRO_TAC_${version}_Setup.exe was not found for release." }
           $assets = @($installer.FullName)
-          $patch = Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($patch) { $assets += $patch.FullName }
+          $patches = @(Get-ChildItem -Path "dist" -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Sort-Object Name)
+          foreach ($patch in $patches) { $assets += $patch.FullName }
           $assets += (Join-Path (Get-Location) "SHA256SUMS.txt")
           gh release create "$env:GITHUB_REF_NAME" @assets --title "NITRO TAC $version" --notes-file release-notes.md --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

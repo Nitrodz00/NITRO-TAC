@@ -4,8 +4,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>NitroTac.Core</RootNamespace>
-    <Version>3.2.0</Version>
-    <Authors>NITRO TAC</Authors>
     <Description>Clean-room GameLoop performance optimization and telemetry core library. MIT License, zero subscriptions.</Description>
   </PropertyGroup>
   <ItemGroup>

@@ -10,11 +10,17 @@ public sealed class PreparedPatch
     public string StagingDirectory { get; init; } = string.Empty;
     public IReadOnlyList<string> Files { get; init; } = [];
     public IReadOnlyList<string> RemovedFiles { get; init; } = [];
+    public string BaseVersion { get; init; } = string.Empty;
+    public string TargetVersion { get; init; } = string.Empty;
+    public string ManifestSha256 { get; init; } = string.Empty;
+    public IReadOnlyDictionary<string, string> FileSha256 { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }
 
 public static class DeltaUpdateService
 {
     public const string ManifestFileName = "patch-manifest.json";
+    public const string MarkerFileName = ".nitrotac-update.json";
+    public const string ApplyMutexName = @"Local\NitroTacUpdateApply";
 
     public static bool TryPreparePatch(
         string zipPath,
@@ -46,6 +52,12 @@ public static class DeltaUpdateService
                 {
                     var rel = NormalizeRelative(entry.FullName);
                     if (rel.Length == 0) continue;
+                    if (string.Equals(rel, MarkerFileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "The patch archive contains a reserved file.";
+                        Cleanup(staging);
+                        return false;
+                    }
                     if (!IsSafeRelativePath(staging, rel))
                     {
                         error = "The patch archive contains an unsafe path.";
@@ -78,8 +90,10 @@ public static class DeltaUpdateService
                 Cleanup(staging);
                 return false;
             }
+            var manifestBytes = File.ReadAllBytes(manifestPath);
+            var manifestHash = Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant();
 
-            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            using var doc = JsonDocument.Parse(manifestBytes);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -111,6 +125,7 @@ public static class DeltaUpdateService
             }
 
             var files = new List<string>();
+            var fileHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var removed = new List<string>();
             var manifestSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ManifestFileName };
 
@@ -125,6 +140,12 @@ public static class DeltaUpdateService
                     if (!IsSafeRelativePath(staging, rel) || rel.Length == 0 || sha.Length != 64 || !sha.All(Uri.IsHexDigit))
                     {
                         error = "The patch manifest contains an invalid file entry.";
+                        Cleanup(staging);
+                        return false;
+                    }
+                    if (string.Equals(rel, MarkerFileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "The patch manifest contains a reserved file entry.";
                         Cleanup(staging);
                         return false;
                     }
@@ -159,6 +180,7 @@ public static class DeltaUpdateService
                         }
                     }
                     files.Add(rel);
+                    fileHashes[rel] = sha;
                 }
             }
 
@@ -168,7 +190,8 @@ public static class DeltaUpdateService
                 {
                     if (item.ValueKind != JsonValueKind.String) continue;
                     var rel = NormalizeRelative(item.GetString() ?? string.Empty);
-                    if (!IsSafeRelativePath(staging, rel) || rel.Length == 0 || !manifestSet.Add(rel))
+                    if (!IsSafeRelativePath(staging, rel) || rel.Length == 0 ||
+                        string.Equals(rel, MarkerFileName, StringComparison.OrdinalIgnoreCase) || !manifestSet.Add(rel))
                     {
                         error = "The patch manifest contains an invalid removed file entry.";
                         Cleanup(staging);
@@ -206,7 +229,16 @@ public static class DeltaUpdateService
                 }
             }
 
-            prepared = new PreparedPatch { StagingDirectory = staging, Files = files, RemovedFiles = removed };
+            prepared = new PreparedPatch
+            {
+                StagingDirectory = staging,
+                Files = files,
+                RemovedFiles = removed,
+                BaseVersion = UpdateService.FormatVersion(currentVersion),
+                TargetVersion = UpdateService.FormatVersion(targetVersion),
+                ManifestSha256 = manifestHash,
+                FileSha256 = fileHashes
+            };
             return true;
         }
         catch (Exception ex)
@@ -223,18 +255,76 @@ public static class DeltaUpdateService
         }
     }
 
+    public static bool TryValidateApplyTarget(PreparedPatch? patch, string installDirectory, out string error)
+    {
+        error = string.Empty;
+        if (patch == null)
+        {
+            error = "The prepared patch is missing.";
+            return false;
+        }
+        try
+        {
+            var target = Path.GetFullPath(installDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!Directory.Exists(target))
+            {
+                error = "The installation directory does not exist.";
+                return false;
+            }
+            foreach (var rel in patch.Files.Concat(patch.RemovedFiles))
+            {
+                if (!IsSafeRelativePath(target, rel))
+                {
+                    error = "The patch contains an unsafe target path: " + rel;
+                    return false;
+                }
+                if (string.Equals(rel, MarkerFileName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rel, ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "The patch tries to modify a reserved update file: " + rel;
+                    return false;
+                }
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "Could not validate the installation directory: " + ex.Message;
+            return false;
+        }
+    }
+
     public static string BuildApplyScript(
         PreparedPatch patch,
         string installDirectory,
         int waitPid,
         string logPath,
-        string exeName = "NitroTac.exe")
+        string exeName = "NitroTac.exe",
+        bool waitForProcess = true,
+        bool relaunch = true,
+        int retryCount = 12,
+        int retryDelayMs = 400,
+        int processWaitAttempts = 240,
+        int processWaitDelayMs = 250,
+        int settleDelayMs = 600)
     {
+        if (!TryValidateApplyTarget(patch, installDirectory, out var validationError))
+            throw new ArgumentException(validationError, nameof(patch));
+        if (string.IsNullOrWhiteSpace(exeName) ||
+            exeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            exeName.Contains("..", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid executable name.", nameof(exeName));
+
         var staging = Path.GetFullPath(patch.StagingDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var target = Path.GetFullPath(installDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var backup = Path.Combine(staging, "_backup");
         var files = string.Join(", ", patch.Files.Select(f => Quote(f.Replace('/', '\\'))));
         var removed = string.Join(", ", patch.RemovedFiles.Select(f => Quote(f.Replace('/', '\\'))));
+        var hashes = string.Join("; ", patch.Files.Select(f =>
+            Quote(f.Replace('/', '\\')) + " = " +
+            Quote(patch.FileSha256.TryGetValue(f, out var sha) ? sha : string.Empty)));
+        static string PdBool(bool value) => value ? "$true" : "$false";
 
         var sb = new StringBuilder();
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
@@ -244,74 +334,175 @@ public static class DeltaUpdateService
         sb.AppendLine("$target = " + Quote(target));
         sb.AppendLine("$backup = " + Quote(backup));
         sb.AppendLine("$exe = Join-Path $target " + Quote(exeName));
+        sb.AppendLine("$marker = Join-Path $target " + Quote(MarkerFileName));
         sb.AppendLine("$waitPid = " + waitPid);
         sb.AppendLine("$files = @(" + files + ")");
         sb.AppendLine("$removed = @(" + removed + ")");
+        sb.AppendLine("$hashes = @{ " + hashes + " }");
+        sb.AppendLine("$baseVersion = " + Quote(patch.BaseVersion));
+        sb.AppendLine("$targetVersion = " + Quote(patch.TargetVersion));
+        sb.AppendLine("$manifestHash = " + Quote(patch.ManifestSha256));
+        sb.AppendLine("$mutexName = " + Quote(ApplyMutexName));
+        sb.AppendLine("$retryCount = " + Math.Max(1, retryCount));
+        sb.AppendLine("$retryDelayMs = " + Math.Max(0, retryDelayMs));
+        sb.AppendLine("$waitAttempts = " + Math.Max(0, processWaitAttempts));
+        sb.AppendLine("$waitDelayMs = " + Math.Max(0, processWaitDelayMs));
+        sb.AppendLine("$settleDelayMs = " + Math.Max(0, settleDelayMs));
+        sb.AppendLine("$shouldWait = " + PdBool(waitForProcess));
+        sb.AppendLine("$shouldRelaunch = " + PdBool(relaunch));
         sb.AppendLine("$copied = @()");
         sb.AppendLine("$removedDone = @()");
+        sb.AppendLine("$hadOriginal = @{}");
+        sb.AppendLine("$rollbackFailed = $false");
+        sb.AppendLine("$alreadyApplied = $false");
+        sb.AppendLine("$mutexOwned = $false");
+        sb.AppendLine("$exitCode = 0");
+        sb.AppendLine("function Test-SafeChild([string]$rel) {");
+        sb.AppendLine("  if ([string]::IsNullOrWhiteSpace($rel)) { return $false }");
+        sb.AppendLine("  $n = $rel.Replace('\\', '/')");
+        sb.AppendLine("  if ($n.StartsWith('/') -or $n.Contains(':')) { return $false }");
+        sb.AppendLine("  $parts = $n.Split('/', [System.StringSplitOptions]::RemoveEmptyEntries)");
+        sb.AppendLine("  if ($parts.Length -eq 0 -or @($parts | Where-Object { $_ -eq '.' -or $_ -eq '..' }).Count -gt 0) { return $false }");
+        sb.AppendLine("  $candidate = [System.IO.Path]::GetFullPath((Join-Path $target ($rel.Replace('/', '\\'))))");
+        sb.AppendLine("  $prefix = $target.TrimEnd('\\') + '\\'");
+        sb.AppendLine("  return $candidate.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)");
+        sb.AppendLine("}");
+        sb.AppendLine("function Normalize-Version([string]$v) {");
+        sb.AppendLine("  if ([string]::IsNullOrWhiteSpace($v)) { return '' }");
+        sb.AppendLine("  $m = [regex]::Match($v, '\\d+(\\.\\d+){0,3}')");
+        sb.AppendLine("  if (-not $m.Success) { return '' }");
+        sb.AppendLine("  $parts = $m.Value.Split('.')");
+        sb.AppendLine("  $nums = @(0, 0, 0, 0)");
+        sb.AppendLine("  for ($i = 0; $i -lt [Math]::Min(4, $parts.Length); $i++) { $nums[$i] = [int]$parts[$i] }");
+        sb.AppendLine("  return ($nums -join '.')");
+        sb.AppendLine("}");
+        sb.AppendLine("function Backup-Target([string]$rel) {");
+        sb.AppendLine("  $dst = Join-Path $target $rel");
+        sb.AppendLine("  if (-not (Test-Path -LiteralPath $dst)) { $hadOriginal[$rel] = $false; return }");
+        sb.AppendLine("  $bk = Join-Path $backup $rel");
+        sb.AppendLine("  $bkDir = Split-Path -Parent $bk");
+        sb.AppendLine("  if ($bkDir -and -not (Test-Path -LiteralPath $bkDir)) { New-Item -ItemType Directory -Path $bkDir -Force | Out-Null }");
+        sb.AppendLine("  if (-not (Test-Path -LiteralPath $bk)) { Copy-Item -LiteralPath $dst -Destination $bk -Force }");
+        sb.AppendLine("  $hadOriginal[$rel] = $true");
+        sb.AppendLine("}");
         sb.AppendLine("try {");
-        sb.AppendLine("  Write-Log 'apply patch started'");
-        sb.AppendLine("  for ($i = 0; $i -lt 240; $i++) { if (-not (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }");
-        sb.AppendLine("  Start-Sleep -Milliseconds 600");
-        sb.AppendLine("  try {");
-        sb.AppendLine("    foreach ($rel in $files) {");
-        sb.AppendLine("      $src = Join-Path $source $rel");
-        sb.AppendLine("      $dst = Join-Path $target $rel");
-        sb.AppendLine("      $dstDir = Split-Path -Parent $dst");
-        sb.AppendLine("      if ($dstDir -and -not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }");
-        sb.AppendLine("      if (Test-Path -LiteralPath $dst) {");
-        sb.AppendLine("        $bk = Join-Path $backup $rel");
-        sb.AppendLine("        $bkDir = Split-Path -Parent $bk");
-        sb.AppendLine("        if ($bkDir -and -not (Test-Path -LiteralPath $bkDir)) { New-Item -ItemType Directory -Path $bkDir -Force | Out-Null }");
-        sb.AppendLine("        if (-not (Test-Path -LiteralPath $bk)) { Copy-Item -LiteralPath $dst -Destination $bk -Force }");
-        sb.AppendLine("      }");
-        sb.AppendLine("      $ok = $false");
-        sb.AppendLine("      for ($try = 0; $try -lt 12 -and -not $ok; $try++) {");
-        sb.AppendLine("        try { Copy-Item -LiteralPath $src -Destination $dst -Force; $ok = $true } catch { Start-Sleep -Milliseconds 400 }");
-        sb.AppendLine("      }");
-        sb.AppendLine("      if (-not $ok) { throw \"Could not replace $rel\" }");
-        sb.AppendLine("      $copied += $rel");
+        sb.AppendLine("  $mutex = New-Object System.Threading.Mutex($false, $mutexName)");
+        sb.AppendLine("  try { $mutexOwned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mutexOwned = $true }");
+        sb.AppendLine("  if (-not $mutexOwned) {");
+        sb.AppendLine("    Write-Log 'ANOTHER UPDATE IS ALREADY RUNNING'");
+        sb.AppendLine("    $exitCode = 3");
+        sb.AppendLine("  } else {");
+        sb.AppendLine("    Write-Log ('apply patch started ' + $baseVersion + ' -> ' + $targetVersion)");
+        sb.AppendLine("    if ($shouldWait) {");
+        sb.AppendLine("      for ($i = 0; $i -lt $waitAttempts; $i++) { if (-not (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds $waitDelayMs }");
+        sb.AppendLine("      Start-Sleep -Milliseconds $settleDelayMs");
         sb.AppendLine("    }");
-        sb.AppendLine("    foreach ($rel in $removed) {");
-        sb.AppendLine("      $dst = Join-Path $target $rel");
-        sb.AppendLine("      if (Test-Path -LiteralPath $dst) {");
-        sb.AppendLine("        $bk = Join-Path $backup $rel");
-        sb.AppendLine("        $bkDir = Split-Path -Parent $bk");
-        sb.AppendLine("        if ($bkDir -and -not (Test-Path -LiteralPath $bkDir)) { New-Item -ItemType Directory -Path $bkDir -Force | Out-Null }");
-        sb.AppendLine("        if (-not (Test-Path -LiteralPath $bk)) { Copy-Item -LiteralPath $dst -Destination $bk -Force }");
-        sb.AppendLine("        $ok = $false");
-        sb.AppendLine("        for ($try = 0; $try -lt 12 -and -not $ok; $try++) {");
-        sb.AppendLine("          try { Remove-Item -LiteralPath $dst -Force; $ok = $true } catch { Start-Sleep -Milliseconds 400 }");
+        sb.AppendLine("    $installedVersion = ''");
+        sb.AppendLine("    try { if (Test-Path -LiteralPath $exe) { $installedVersion = Normalize-Version ([string](Get-Item -LiteralPath $exe).VersionInfo.FileVersion) } } catch { }");
+        sb.AppendLine("    if ($installedVersion -and $installedVersion -eq (Normalize-Version $targetVersion)) {");
+        sb.AppendLine("      $alreadyApplied = $true");
+        sb.AppendLine("      Write-Log ('ALREADY AT TARGET ' + $targetVersion)");
+        sb.AppendLine("    }");
+        sb.AppendLine("    if (-not $alreadyApplied -and (Test-Path -LiteralPath $marker)) {");
+        sb.AppendLine("      try {");
+        sb.AppendLine("        $m = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json");
+        sb.AppendLine("        if ((Normalize-Version ([string]$m.targetVersion)) -eq (Normalize-Version $targetVersion)) {");
+        sb.AppendLine("          $alreadyApplied = $true");
+        sb.AppendLine("          Write-Log ('ALREADY APPLIED ' + $targetVersion)");
         sb.AppendLine("        }");
-        sb.AppendLine("        if (-not $ok) { throw \"Could not remove $rel\" }");
-        sb.AppendLine("        $removedDone += $rel");
+        sb.AppendLine("      } catch { Write-Log 'MARKER UNREADABLE' }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    if (-not $alreadyApplied) {");
+        sb.AppendLine("      try {");
+        sb.AppendLine("        foreach ($rel in $files) {");
+        sb.AppendLine("          if (-not (Test-SafeChild $rel)) { throw \"Unsafe target path $rel\" }");
+        sb.AppendLine("          $src = Join-Path $source $rel");
+        sb.AppendLine("          $dst = Join-Path $target $rel");
+        sb.AppendLine("          if (-not (Test-Path -LiteralPath $src)) { throw \"Patch file missing $rel\" }");
+        sb.AppendLine("          $expectedHash = [string]$hashes[$rel]");
+        sb.AppendLine("          if ($expectedHash) {");
+        sb.AppendLine("            $actualHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.ToLowerInvariant()");
+        sb.AppendLine("            if ($actualHash -ne $expectedHash) { throw \"Source hash mismatch $rel\" }");
+        sb.AppendLine("          }");
+        sb.AppendLine("          $dstDir = Split-Path -Parent $dst");
+        sb.AppendLine("          if ($dstDir -and -not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }");
+        sb.AppendLine("          Backup-Target $rel");
+        sb.AppendLine("          $copied += $rel");
+        sb.AppendLine("          $ok = $false");
+        sb.AppendLine("          for ($try = 0; $try -lt $retryCount -and -not $ok; $try++) {");
+        sb.AppendLine("            try { Copy-Item -LiteralPath $src -Destination $dst -Force; $ok = $true } catch { Start-Sleep -Milliseconds $retryDelayMs }");
+        sb.AppendLine("          }");
+        sb.AppendLine("          if (-not $ok) { throw \"Could not replace $rel\" }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        foreach ($rel in $removed) {");
+        sb.AppendLine("          if (-not (Test-SafeChild $rel)) { throw \"Unsafe target path $rel\" }");
+        sb.AppendLine("          $dst = Join-Path $target $rel");
+        sb.AppendLine("          if (Test-Path -LiteralPath $dst) {");
+        sb.AppendLine("            Backup-Target $rel");
+        sb.AppendLine("            $removedDone += $rel");
+        sb.AppendLine("            $ok = $false");
+        sb.AppendLine("            for ($try = 0; $try -lt $retryCount -and -not $ok; $try++) {");
+        sb.AppendLine("              try { Remove-Item -LiteralPath $dst -Force; $ok = $true } catch { Start-Sleep -Milliseconds $retryDelayMs }");
+        sb.AppendLine("            }");
+        sb.AppendLine("            if (-not $ok) { throw \"Could not remove $rel\" }");
+        sb.AppendLine("          }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        $markerObj = [ordered]@{ format = 1; baseVersion = $baseVersion; targetVersion = $targetVersion; manifestSha256 = $manifestHash; appliedAt = (Get-Date).ToString('o') }");
+        sb.AppendLine("        [System.IO.File]::WriteAllText($marker, ($markerObj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))");
+        sb.AppendLine("        Write-Log 'OK'");
+        sb.AppendLine("      } catch {");
+        sb.AppendLine("        Write-Log ('ERROR ' + $_.Exception.Message + ' - rolling back')");
+        sb.AppendLine("        foreach ($rel in $copied) {");
+        sb.AppendLine("          $bk = Join-Path $backup $rel");
+        sb.AppendLine("          $dst = Join-Path $target $rel");
+        sb.AppendLine("          try {");
+        sb.AppendLine("            if (Test-Path -LiteralPath $bk) {");
+        sb.AppendLine("              $restored = $false");
+        sb.AppendLine("              for ($try = 0; $try -lt $retryCount -and -not $restored; $try++) {");
+        sb.AppendLine("                try { Copy-Item -LiteralPath $bk -Destination $dst -Force; $restored = $true } catch { Start-Sleep -Milliseconds $retryDelayMs }");
+        sb.AppendLine("              }");
+        sb.AppendLine("              if (-not $restored) { throw 'restore failed' }");
+        sb.AppendLine("            } elseif ($hadOriginal[$rel] -eq $false) {");
+        sb.AppendLine("              if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }");
+        sb.AppendLine("            }");
+        sb.AppendLine("          } catch { $rollbackFailed = $true; Write-Log ('ROLLBACK ERROR ' + $rel) }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        foreach ($rel in $removedDone) {");
+        sb.AppendLine("          $bk = Join-Path $backup $rel");
+        sb.AppendLine("          $dst = Join-Path $target $rel");
+        sb.AppendLine("          try {");
+        sb.AppendLine("            if (Test-Path -LiteralPath $bk) {");
+        sb.AppendLine("              $restored = $false");
+        sb.AppendLine("              for ($try = 0; $try -lt $retryCount -and -not $restored; $try++) {");
+        sb.AppendLine("                try { Copy-Item -LiteralPath $bk -Destination $dst -Force; $restored = $true } catch { Start-Sleep -Milliseconds $retryDelayMs }");
+        sb.AppendLine("              }");
+        sb.AppendLine("              if (-not $restored) { throw 'restore failed' }");
+        sb.AppendLine("            }");
+        sb.AppendLine("          } catch { $rollbackFailed = $true; Write-Log ('ROLLBACK ERROR ' + $rel) }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        if ($rollbackFailed) { Write-Log 'ROLLBACK FAILED'; $exitCode = 2 } else { Write-Log 'ROLLED BACK'; $exitCode = 1 }");
         sb.AppendLine("      }");
-        sb.AppendLine("    }");
-        sb.AppendLine("    Write-Log 'OK'");
-        sb.AppendLine("  } catch {");
-        sb.AppendLine("    Write-Log ('ERROR ' + $_.Exception.Message + ' - rolling back')");
-        sb.AppendLine("    foreach ($rel in $copied) {");
-        sb.AppendLine("      $bk = Join-Path $backup $rel");
-        sb.AppendLine("      $dst = Join-Path $target $rel");
-        sb.AppendLine("      if (Test-Path -LiteralPath $bk) { try { Copy-Item -LiteralPath $bk -Destination $dst -Force } catch { Write-Log ('ROLLBACK ERROR ' + $rel) } }");
-        sb.AppendLine("    }");
-        sb.AppendLine("    foreach ($rel in $removedDone) {");
-        sb.AppendLine("      $bk = Join-Path $backup $rel");
-        sb.AppendLine("      $dst = Join-Path $target $rel");
-        sb.AppendLine("      if (Test-Path -LiteralPath $bk) { try { Copy-Item -LiteralPath $bk -Destination $dst -Force } catch { Write-Log ('ROLLBACK ERROR ' + $rel) } }");
         sb.AppendLine("    }");
         sb.AppendLine("  }");
         sb.AppendLine("} catch {");
         sb.AppendLine("  Write-Log ('FATAL ' + $_.Exception.Message)");
+        sb.AppendLine("  $exitCode = 1");
         sb.AppendLine("} finally {");
-        sb.AppendLine("  Start-Sleep -Milliseconds 300");
-        sb.AppendLine("  try {");
-        sb.AppendLine("    if (-not (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) {");
-        sb.AppendLine("      Start-Process -FilePath $exe -WorkingDirectory $target | Out-Null");
-        sb.AppendLine("      Write-Log 'LAUNCHED'");
-        sb.AppendLine("    }");
-        sb.AppendLine("  } catch { Write-Log ('RELAUNCH ERROR ' + $_.Exception.Message) }");
+        sb.AppendLine("  if ($mutexOwned -and $mutex) { try { $mutex.ReleaseMutex() } catch { } }");
+        sb.AppendLine("  if ($mutex) { try { $mutex.Dispose() } catch { } }");
+        sb.AppendLine("  if ($shouldRelaunch) {");
+        sb.AppendLine("    Start-Sleep -Milliseconds 300");
+        sb.AppendLine("    try {");
+        sb.AppendLine("      if (-not $shouldWait -or -not (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) {");
+        sb.AppendLine("        if (Test-Path -LiteralPath $exe) {");
+        sb.AppendLine("          Start-Process -FilePath $exe -WorkingDirectory $target | Out-Null");
+        sb.AppendLine("          Write-Log 'LAUNCHED'");
+        sb.AppendLine("        }");
+        sb.AppendLine("      }");
+        sb.AppendLine("    } catch { Write-Log ('RELAUNCH ERROR ' + $_.Exception.Message) }");
+        sb.AppendLine("  }");
         sb.AppendLine("}");
+        sb.AppendLine("exit $exitCode");
         return sb.ToString();
     }
 

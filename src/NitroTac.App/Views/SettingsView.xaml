@@ -77,23 +77,23 @@
         <UniformGrid Columns="3" Margin="0,0,0,14">
             <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
                 <StackPanel>
-                    <TextBlock Text="OBS Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <TextBlock Text="OBS Mode" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
                     <CheckBox x:Name="ObsModeCheck" Content="Keep game first while OBS streams"/>
-                    <TextBlock Text="Holds OBS at Normal priority during active Session Guard." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="Holds OBS at Normal priority during active Session Guard." Style="{StaticResource MutedLabelStyle}" FontSize="11.5" Margin="0"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
                 <StackPanel>
-                    <TextBlock Text="Discord Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <TextBlock Text="Discord Mode" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
                     <CheckBox x:Name="DiscordModeCheck" Content="Keep game first while Discord runs"/>
-                    <TextBlock Text="Caps Discord background priority without muting voice." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="Caps Discord background priority without muting voice." Style="{StaticResource MutedLabelStyle}" FontSize="11.5" Margin="0"/>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel>
-                    <TextBlock Text="Google Chrome Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <TextBlock Text="Google Chrome Mode" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
                     <CheckBox x:Name="ChromeModeCheck" Content="Keep game first while Chrome runs"/>
-                    <TextBlock Text="Prevents browser tabs from spiking emulator frame times." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="Prevents browser tabs from spiking emulator frame times." Style="{StaticResource MutedLabelStyle}" FontSize="11.5" Margin="0"/>
                 </StackPanel>
             </Border>
         </UniformGrid>

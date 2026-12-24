@@ -86,7 +86,7 @@ public static class UnifiedOptimizationPlanner
         var window = WindowSelectionService.Resolve(pendingWindow, device);
         if (!window.AspectSupported) warnings.Add(window.Warning);
 
-        var resOption = GameLoopResolutionCatalog.FindBySize(pendingDisplay.Width, pendingDisplay.Height);
+        var resOption = GameLoopResolutionCatalog.FindForProfile(pendingDisplay);
         var compat = GameLoopResolutionCatalog.CheckCompatibility(resOption, pendingApi, gpuName);
         if (!compat.Supported) warnings.Add(compat.Reason);
         else if (resOption.PubgResolution >= 2 && !string.IsNullOrWhiteSpace(compat.Reason)) warnings.Add(compat.Reason);
@@ -94,14 +94,14 @@ public static class UnifiedOptimizationPlanner
         var derivedGear = GameLoopDisplayMapping.ClarityForResolution(pendingDisplay.Width, pendingDisplay.Height);
         if (pendingDisplay.ClarityGear is >= 1 and <= 5 && pendingDisplay.ClarityGear != derivedGear)
         {
+            var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(pendingDisplay.ClarityGear, pendingDisplay.Width, pendingDisplay.Height, window.Profile.Aspect);
+            var pubgLabel = GameLoopDisplayMapping.PubgResolutionMenuLabel(
+                GameLoopDisplayMapping.PubgResolutionForProfile(pendingDisplay.ClarityGear, pendingDisplay.Width, pendingDisplay.Height));
             warnings.Add($"GameLoop Quality clarity gear is set manually to {GameLoopDisplayMapping.ClarityGearLabel(pendingDisplay.ClarityGear, pendingDisplay.Width, pendingDisplay.Height)} " +
-                         $"(override; resolution is {pendingDisplay.Width}×{pendingDisplay.Height}); the display cap still applies.");
+                         $"(override; base resolution is {pendingDisplay.Width}×{pendingDisplay.Height}); the emulator virtual display will be written as {targetW}×{targetH} for this Window aspect with Gaming Resolution {pubgLabel}.");
         }
-        var (gearW, gearH) = GameLoopDisplayMapping.ClarityDimensions(pendingDisplay.ClarityGear);
-        var effectiveW = gearW > 0 ? gearW : pendingDisplay.Width;
-        var effectiveH = gearH > 0 ? gearH : pendingDisplay.Height;
-        var cap = GameLoopResolutionCatalog.MonitorCapWarning(effectiveW, effectiveH, monitorWidth, monitorHeight);
-        if (cap != null) warnings.Add(cap);
+        var desktopNote = GameLoopResolutionCatalog.DesktopWindowNote(pendingDisplay, window.Profile.Aspect, monitorWidth, monitorHeight);
+        if (desktopNote != null) warnings.Add(desktopNote);
 
         if (!keymapAutoApply)
             warnings.Add("Window keymap auto-apply is OFF in Mouse & Keys: the selected Window layout and its supported aspect will not be written by Apply optimization.");

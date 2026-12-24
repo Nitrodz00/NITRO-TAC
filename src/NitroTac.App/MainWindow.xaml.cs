@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        Title = $"NITRO TAC {AppInfo.DisplayVersion} — GameLoop Optimization Center";
+
         var state = App.State;
         state.L.LanguageChanged += OnLanguageChanged;
         state.StatusMessage += msg => Dispatcher.Invoke(() => StatusText.Text = msg);
@@ -151,6 +153,13 @@ public partial class MainWindow : Window
         Application.Current.Shutdown();
     }
 
+    public void CloseForSmokeTest()
+    {
+        _allowRealClose = true;
+        Close();
+        Application.Current.Shutdown(0);
+    }
+
     private void DisposeTrayIcon()
     {
         if (_trayIcon != null)
@@ -163,6 +172,7 @@ public partial class MainWindow : Window
 
     private void CheckPendingSessionRecovery()
     {
+        if (App.IsSmokeTest) return;
         var state = App.State;
         if (!state.SessionGuard.HasPendingUnrestoredSession())
             return;
@@ -288,10 +298,7 @@ public partial class MainWindow : Window
 
     private void OnMusicToggle(object sender, RoutedEventArgs e)
     {
-        var state = App.State;
-        state.Music.Toggle();
-        state.Settings.MusicPlaybackEnabled = state.Music.IsEnabled;
-        state.Store.Save("settings.json", state.Settings);
+        App.State.ToggleMusic();
         RefreshMusicUi();
     }
 
@@ -301,10 +308,7 @@ public partial class MainWindow : Window
 
     private void ChangeMusicVolume(int direction)
     {
-        var state = App.State;
-        state.Music.StepVolume(direction);
-        state.Settings.MusicVolume = state.Music.Volume;
-        state.Store.Save("settings.json", state.Settings);
+        App.State.StepMusicVolume(direction);
         RefreshMusicUi();
     }
 

@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using NitroTac.App.ViewModels;
 using NitroTac.App.Views;
 using NitroTac.Core.Services;
@@ -9,6 +10,7 @@ namespace NitroTac.App;
 public partial class App : Application
 {
     public static AppContextState State { get; private set; } = null!;
+    public static bool IsSmokeTest { get; private set; }
     private Mutex? _singleInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -26,8 +28,9 @@ public partial class App : Application
             return;
         }
 
-        var startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
-        var skipUpdateCheck = e.Args.Any(a => a.Equals("--skip-update-check", StringComparison.OrdinalIgnoreCase));
+        IsSmokeTest = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
+        var startInTray = IsSmokeTest || e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        var skipUpdateCheck = IsSmokeTest || e.Args.Any(a => a.Equals("--skip-update-check", StringComparison.OrdinalIgnoreCase));
         _singleInstanceMutex = new Mutex(true, @"Local\NitroTac_SingleInstance_v1", out var createdNew);
         if (!createdNew)
         {
@@ -44,7 +47,7 @@ public partial class App : Application
         }
 
         State = new AppContextState();
-        if (!startInTray)
+        if (!startInTray && !IsSmokeTest)
             State.Music.StartIfEnabled();
 
         DispatcherUnhandledException += (_, args) =>
@@ -71,11 +74,11 @@ public partial class App : Application
         Task<UpdateCheckResult>? updateCheckTask = null;
         if (!startInTray && !skipUpdateCheck)
         {
-            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 2, 0, 0));
+            var currentVersion = AppInfo.Version;
             updateCheckTask = UpdateService.CheckForUpdateAsync(currentVersion);
         }
 
-        if (!startInTray && !State.Settings.QuickStartGuideCompleted)
+        if (!startInTray && !IsSmokeTest && !State.Settings.QuickStartGuideCompleted)
         {
             var quickStart = new GuideQuickStartWindow();
             if (quickStart.ShowDialog() != true)
@@ -90,8 +93,19 @@ public partial class App : Application
         if (startInTray)
         {
             main.HideToTrayOnStartup();
-            if (State.Settings.StartGuardAtSignIn)
+            if (!IsSmokeTest && State.Settings.StartGuardAtSignIn)
                 State.StartSessionGuardFromSettings();
+            if (IsSmokeTest)
+            {
+                main.ShowInTaskbar = false;
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    main.CloseForSmokeTest();
+                };
+                timer.Start();
+            }
         }
         else
         {

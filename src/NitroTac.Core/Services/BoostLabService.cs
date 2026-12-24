@@ -63,7 +63,7 @@ public sealed class BoostLabService
             }
 
             if (Interlocked.Exchange(ref _timerActive, 0) == 1)
-                timeEndPeriod(1);
+                _ = timeEndPeriod(1);
             return true;
         }
         catch
@@ -249,7 +249,7 @@ public sealed class BoostLabService
                     }
 
                     if (options.ApplyCpuAffinity && totalCores > 2 && mask > 0)
-                        p.ProcessorAffinity = (IntPtr)mask;
+                        p.ProcessorAffinity = new IntPtr(mask);
 
                     DisablePowerThrottlingForProcess(p);
 

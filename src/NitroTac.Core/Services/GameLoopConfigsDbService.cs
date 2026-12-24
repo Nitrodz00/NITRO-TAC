@@ -25,10 +25,13 @@ public sealed class GameLoopConfigsDbService
     /// <summary>
     /// Updates GameLoop 7.x Configs.db selectively (only when values differ),
     /// preserves original keymapping tables/settings untouched, and verifies written values.
-    /// Render resolution (Width x Height) drives clarity/resolution; aspect is only written when
-    /// <paramref name="applyAspect"/> is true (Display apply keeps the Perspective profile's aspect).
+    /// Target render size comes from the explicit Quality gear (4K/2K/…) or base resolution,
+    /// adapted to the Window aspect via <paramref name="canvasAspect"/> (or profile.IpadViewMode),
+    /// and is written explicitly to resolution/landscape_size/landscape_render_wnd_size so the
+    /// emulator creates a virtual display of that size regardless of the Windows desktop size.
+    /// Aspect is only written when <paramref name="applyAspect"/> is true.
     /// </summary>
-    public bool ApplyDisplaySettings(DisplayProfile profile, out string statusNote, bool applyAspect = true)
+    public bool ApplyDisplaySettings(DisplayProfile profile, out string statusNote, bool applyAspect = true, double? canvasAspect = null)
     {
         if (!Exists)
         {
@@ -46,10 +49,11 @@ public sealed class GameLoopConfigsDbService
             var width = profile.Width;
             var height = profile.Height;
             var targetClarity = GameLoopDisplayMapping.ClarityForProfile(profile.ClarityGear, width, height);
-            var isGear = targetClarity > 0;
+            var aspect = canvasAspect ?? GameLoopDisplayMapping.AspectRatioFor(profile.IpadViewMode);
+            var (targetWidth, targetHeight) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, width, height, aspect);
             var (targetAspect, userSelectAspect) = GameLoopDisplayMapping.AspectFor(profile.IpadViewMode);
             var renderQuality = GameLoopDisplayMapping.PubgRenderQuality(profile.Quality);
-            var pubgResolution = GameLoopDisplayMapping.PubgResolutionFor(width, height);
+            var pubgResolution = GameLoopDisplayMapping.PubgResolutionFor(targetWidth, targetHeight);
 
             // 1. Update per-game local_user_config for PUBG Mobile (com.tencent.ig)
             var raw = ReadConfigValue(conn, PubgLocalConfigKey);
@@ -58,11 +62,12 @@ public sealed class GameLoopConfigsDbService
                 : JsonNode.Parse(raw)?.AsObject() ?? new JsonObject();
             bool localChanged = false;
 
-            SetProp(root, "landscape_render_wnd_size", new JsonArray(width, height), ref localChanged);
-            SetProp(root, "resolution",
-                isGear ? new JsonArray(0, 0) : new JsonArray(width, height), ref localChanged);
-            SetProp(root, "landscape_size",
-                isGear ? new JsonArray(-1, -1) : new JsonArray(width, height), ref localChanged);
+            // Explicit positive resolution selects GameLoop's custom-resolution path, which creates
+            // the virtual display at exactly this size even when the desktop is smaller (verified in
+            // GameLoop logs: resolution [2560,1440] -> virtual display 2560×1440 on a 1440×1080 desktop).
+            SetProp(root, "landscape_render_wnd_size", new JsonArray(targetWidth, targetHeight), ref localChanged);
+            SetProp(root, "resolution", new JsonArray(targetWidth, targetHeight), ref localChanged);
+            SetProp(root, "landscape_size", new JsonArray(targetWidth, targetHeight), ref localChanged);
             SetProp(root, "frame_rate", profile.MatchFps, ref localChanged);
             SetProp(root, "low_latency_mode", true, ref localChanged);
             if (applyAspect)
@@ -165,12 +170,12 @@ public sealed class GameLoopConfigsDbService
 
             // 5. Verify written values actually persisted in SQLite (parse JSON, no substring guesses)
             var verifiedRaw = ReadConfigValue(conn, PubgLocalConfigKey);
-            var localVerified = VerifyLocalUserConfig(verifiedRaw, width, height,
-                profile.MatchFps, targetClarity, targetAspect, userSelectAspect, isGear, applyAspect);
+            var localVerified = VerifyLocalUserConfig(verifiedRaw, targetWidth, targetHeight,
+                profile.MatchFps, targetClarity, targetAspect, userSelectAspect, applyAspect);
             var verifiedPubgRaw = ReadConfigValue(conn, PubgProfileKey);
             var pubgVerified = VerifyPubgProfile(verifiedPubgRaw, pubgResolution, renderQuality);
 
-            var resLabel = $"{width}×{height} ({GameLoopDisplayMapping.ClarityGearLabel(profile.ClarityGear, width, height)})";
+            var resLabel = $"{targetWidth}×{targetHeight} ({GameLoopDisplayMapping.ClarityGearLabel(profile.ClarityGear, width, height)})";
             var qualityLabel = GameLoopDisplayMapping.PubgRenderQualityLabel(renderQuality);
             var aspectLabel = GameLoopDisplayMapping.AspectLabel(profile.IpadViewMode);
             var aspectNote = applyAspect ? $"aspect {aspectLabel}, " : "";
@@ -346,8 +351,8 @@ public sealed class GameLoopConfigsDbService
         changed = true;
     }
 
-    private static bool VerifyLocalUserConfig(string? raw, int width, int height, int fps, int clarity,
-        int aspect, bool userSelectAspect, bool isGear, bool checkAspect = true)
+    private static bool VerifyLocalUserConfig(string? raw, int targetWidth, int targetHeight, int fps, int clarity,
+        int aspect, bool userSelectAspect, bool checkAspect = true)
     {
         if (string.IsNullOrWhiteSpace(raw)) return false;
         try
@@ -356,21 +361,13 @@ public sealed class GameLoopConfigsDbService
             if (root == null) return false;
             var arr = root["landscape_render_wnd_size"]?.AsArray();
             if (arr == null || arr.Count < 2) return false;
-            if (arr[0]?.GetValue<int>() != width || arr[1]?.GetValue<int>() != height) return false;
+            if (arr[0]?.GetValue<int>() != targetWidth || arr[1]?.GetValue<int>() != targetHeight) return false;
 
             var targetRes = root["resolution"]?.AsArray();
             var targetSize = root["landscape_size"]?.AsArray();
             if (targetRes == null || targetRes.Count < 2 || targetSize == null || targetSize.Count < 2) return false;
-            if (isGear)
-            {
-                if (targetRes[0]?.GetValue<int>() != 0 || targetRes[1]?.GetValue<int>() != 0) return false;
-                if (targetSize[0]?.GetValue<int>() != -1 || targetSize[1]?.GetValue<int>() != -1) return false;
-            }
-            else
-            {
-                if (targetRes[0]?.GetValue<int>() != width || targetRes[1]?.GetValue<int>() != height) return false;
-                if (targetSize[0]?.GetValue<int>() != width || targetSize[1]?.GetValue<int>() != height) return false;
-            }
+            if (targetRes[0]?.GetValue<int>() != targetWidth || targetRes[1]?.GetValue<int>() != targetHeight) return false;
+            if (targetSize[0]?.GetValue<int>() != targetWidth || targetSize[1]?.GetValue<int>() != targetHeight) return false;
 
             var coreVerified = root["frame_rate"]?.GetValue<int>() == fps &&
                                root["clarity"]?.GetValue<int>() == clarity &&

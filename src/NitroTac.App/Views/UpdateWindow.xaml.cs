@@ -20,14 +20,17 @@ public partial class UpdateWindow : Window
     private readonly Version _currentVersion;
     private bool _allowClose;
     private bool _busy;
+    private bool _forceFullInstaller;
     private CancellationTokenSource? _cts;
+
+    private bool UseFullInstaller => _patch == null || _forceFullInstaller;
 
     public bool InstallLaunched { get; private set; }
 
     public UpdateWindow(UpdateReleaseInfo release)
     {
         _release = release;
-        _currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 2, 0, 0));
+        _currentVersion = AppInfo.Version;
         _patch = _release.FindPatchFor(_currentVersion);
         InitializeComponent();
         var workArea = SystemParameters.WorkArea;
@@ -54,7 +57,7 @@ public partial class UpdateWindow : Window
             : "Install the latest version to continue using NITRO TAC.";
         Badge1.Text = rtl ? "تحديث إجباري" : "MANDATORY UPDATE";
         Badge2.Text = rtl ? "تحقق SHA-256" : "SHA-256 VERIFIED";
-        Badge3.Text = _patch != null
+        Badge3.Text = !UseFullInstaller
             ? (rtl ? "تحديث جزئي" : "INCREMENTAL PATCH")
             : (rtl ? "إصدار GitHub الرسمي" : "OFFICIAL GITHUB RELEASE");
         LangBtn.Content = rtl ? "English" : "العربية";
@@ -70,31 +73,31 @@ public partial class UpdateWindow : Window
             ? "لا يمكن متابعة استخدام NITRO TAC قبل تثبيت هذا الإصدار. اضغط «تحميل وتثبيت التحديث» أدناه."
             : "You cannot continue using NITRO TAC until this version is installed. Press Download & Install Update below.";
         NotesTitle.Text = rtl ? "الجديد في هذا التحديث" : "WHAT'S NEW IN THIS UPDATE";
-        SideNote.Text = _patch != null
+        SideNote.Text = !UseFullInstaller
             ? (rtl
-                ? $"هذا تحديث جزئي: سيتم تنزيل الملفات المتغيرة فقط ({FormatBytes(_patch.Asset.Size)}) من GitHub Releases والتحقق من بصمتها SHA-256. ستُغلق NITRO TAC، تُستبدل الملفات مع نسخة احتياطية تلقائية، ثم تُعاد تلقائياً. المثبت الكامل متاح أيضاً ({FormatBytes(_release.Installer?.Size ?? 0)})."
-                : $"This is an incremental patch: only changed files ({FormatBytes(_patch.Asset.Size)}) are downloaded from GitHub Releases and verified with SHA-256. NITRO TAC closes, the files are replaced with an automatic backup, and the app relaunches automatically. The full installer ({FormatBytes(_release.Installer?.Size ?? 0)}) is available too.")
+                ? $"هذا تحديث جزئي: سيتم تنزيل الملفات المتغيرة فقط ({FormatBytes(_patch!.Asset.Size)}) من GitHub Releases والتحقق من بصمتها SHA-256. ستُغلق NITRO TAC، تُستبدل الملفات مع نسخة احتياطية تلقائية، ثم تُعاد تلقائياً. المثبت الكامل متاح أيضاً ({FormatBytes(_release.Installer?.Size ?? 0)})."
+                : $"This is an incremental patch: only changed files ({FormatBytes(_patch!.Asset.Size)}) are downloaded from GitHub Releases and verified with SHA-256. NITRO TAC closes, the files are replaced with an automatic backup, and the app relaunches automatically. The full installer ({FormatBytes(_release.Installer?.Size ?? 0)}) is available too.")
             : (rtl
-                ? "يتم تنزيل المثبت الرسمي من GitHub Releases والتحقق من بصمته SHA-256 قبل التشغيل. ستُغلق NITRO TAC وتُثبّت النسخة الجديدة ثم تُعاد تلقائياً."
-                : "The official installer is downloaded from GitHub Releases and its SHA-256 is verified before it runs. NITRO TAC closes, the new version is installed, and the app relaunches automatically.");
+                ? "يتم تنزيل المثبت الرسمي الكامل من GitHub Releases والتحقق من بصمته SHA-256 قبل التشغيل. ستُغلق NITRO TAC وتُثبّت النسخة الجديدة ثم تُعاد تلقائياً."
+                : "The full official installer is downloaded from GitHub Releases and its SHA-256 is verified before it runs. NITRO TAC closes, the new version is installed, and the app relaunches automatically.");
 
         ReleasePageBtn.Content = rtl ? "فتح صفحة الإصدار" : "OPEN RELEASE PAGE";
         ExitBtn.Content = rtl ? "خروج من NITRO TAC" : "EXIT NITRO TAC";
         if (!_busy)
-            InstallBtn.Content = _patch != null
+            InstallBtn.Content = !UseFullInstaller
                 ? (rtl ? "تحميل وتثبيت التحديث الجزئي" : "DOWNLOAD & INSTALL PATCH")
-                : (rtl ? "تحميل وتثبيت التحديث" : "DOWNLOAD & INSTALL UPDATE");
+                : (rtl ? "تحميل وتثبيت التحديث الكامل" : "DOWNLOAD & INSTALL FULL UPDATE");
 
         BuildMeta(rtl);
         ReleasePageBtn.IsEnabled = Uri.TryCreate(_release.HtmlUrl, UriKind.Absolute, out var uri) &&
                                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
         SetStatus(rtl
-            ? (_patch != null
+            ? (!UseFullInstaller
                 ? "هذا التحديث إجباري. حمّل التحديث الجزئي وتحقق من SHA-256 ثم ثبّته للمتابعة."
-                : "هذا التحديث إجباري. حمّل المثبت الرسمي وتحقق من SHA-256 ثم ثبّته للمتابعة.")
-            : (_patch != null
+                : "هذا التحديث إجباري. حمّل المثبت الرسمي الكامل وتحقق من SHA-256 ثم ثبّته للمتابعة.")
+            : (!UseFullInstaller
                 ? "This update is required. Download the incremental patch, verify SHA-256, and install it to continue."
-                : "This update is required. Download the official installer, verify SHA-256, and install it to continue."), false);
+                : "This update is required. Download the full official installer, verify SHA-256, and install it to continue."), false);
     }
 
     private void BuildMeta(bool rtl)
@@ -123,10 +126,10 @@ public partial class UpdateWindow : Window
         Row(rtl ? "رقم الإصدار" : "RELEASE", _release.TagName);
         Row(rtl ? "تاريخ النشر" : "PUBLISHED",
             _release.PublishedAt.HasValue ? _release.PublishedAt.Value.ToLocalTime().ToString("yyyy-MM-dd") : "");
-        if (_patch != null)
+        if (!UseFullInstaller)
         {
             Row(rtl ? "نوع التحديث" : "UPDATE TYPE", rtl ? "تحديث جزئي — الملفات المتغيرة فقط" : "Incremental patch — changed files only");
-            Row(rtl ? "ملف التحديث" : "PACKAGE", _patch.Asset.Name);
+            Row(rtl ? "ملف التحديث" : "PACKAGE", _patch!.Asset.Name);
             Row(rtl ? "حجم التحميل" : "DOWNLOAD SIZE", FormatBytes(_patch.Asset.Size));
             Row(rtl ? "المثبت الكامل" : "FULL INSTALLER",
                 _release.Installer != null ? FormatBytes(_release.Installer.Size) : (rtl ? "غير متوفر" : "Not available"));
@@ -160,7 +163,7 @@ public partial class UpdateWindow : Window
         if (_busy) return;
         _busy = true;
         var rtl = App.State.L.IsRtl;
-        var patch = _patch;
+        var patch = UseFullInstaller ? null : _patch;
         InstallBtn.IsEnabled = false;
         ReleasePageBtn.IsEnabled = false;
         LangBtn.IsEnabled = false;
@@ -221,16 +224,52 @@ public partial class UpdateWindow : Window
                 if (!DeltaUpdateService.TryPreparePatch(result.FilePath, staging, _currentVersion, _release.Version, out var prepared, out var prepError) ||
                     prepared == null)
                 {
-                    ResetAfterFailure(prepError);
-                    return;
+                    if (_release.Installer == null)
+                    {
+                        ResetAfterFailure(prepError);
+                        return;
+                    }
+                    _forceFullInstaller = true;
+                    ApplyLanguage();
+                    DownloadProgress.Value = 0;
+                    ProgressText.Text = "0%";
+                    InstallBtn.Content = rtl ? "جارٍ تنزيل المثبت الكامل..." : "DOWNLOADING FULL INSTALLER...";
+                    SetStatus(rtl
+                        ? $"فشل التحقق من التحديث الجزئي: {prepError} سيتم استخدام المثبت الكامل بدلاً منه."
+                        : $"Patch validation failed: {prepError} Using the full installer instead.", true);
+
+                    UpdateDownloadResult fullResult;
+                    try
+                    {
+                        fullResult = await UpdateService.DownloadInstallerAsync(_release, UpdateDirectory, progress, _cts.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        fullResult = new UpdateDownloadResult { Error = ex.Message };
+                    }
+                    if (!fullResult.Success)
+                    {
+                        ResetAfterFailure(fullResult.Error);
+                        return;
+                    }
+                    DownloadProgress.Value = 100;
+                    ProgressText.Text = "100%";
+                    InstallBtn.Content = rtl ? "جارٍ بدء المثبت..." : "STARTING INSTALLER...";
+                    SetStatus(rtl
+                        ? "تم التحقق من SHA-256. سيُشغّل المثبت الكامل الآن وتُغلق NITRO TAC مؤقتاً..."
+                        : "SHA-256 verified. The full installer is starting now and NITRO TAC will close briefly...", false);
+                    LaunchInstaller(fullResult.FilePath);
                 }
-                var logPath = Path.Combine(UpdateDirectory, "patch-apply.log");
-                var scriptPath = Path.Combine(patchRoot, "apply-patch.ps1");
-                Directory.CreateDirectory(patchRoot);
-                File.WriteAllText(scriptPath,
-                    DeltaUpdateService.BuildApplyScript(prepared, AppContext.BaseDirectory, Environment.ProcessId, logPath),
-                    new System.Text.UTF8Encoding(false));
-                LaunchPatchApply(scriptPath);
+                else
+                {
+                    var logPath = Path.Combine(UpdateDirectory, "patch-apply.log");
+                    var scriptPath = Path.Combine(patchRoot, "apply-patch.ps1");
+                    Directory.CreateDirectory(patchRoot);
+                    File.WriteAllText(scriptPath,
+                        DeltaUpdateService.BuildApplyScript(prepared, AppContext.BaseDirectory, Environment.ProcessId, logPath),
+                        new System.Text.UTF8Encoding(false));
+                    LaunchPatchApply(scriptPath);
+                }
             }
             else
             {
@@ -259,7 +298,7 @@ public partial class UpdateWindow : Window
         InstallBtn.IsEnabled = true;
         LangBtn.IsEnabled = true;
         ReleasePageBtn.IsEnabled = _release.HtmlUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
-        InstallBtn.Content = _patch != null
+        InstallBtn.Content = !UseFullInstaller
             ? (rtl ? "إعادة محاولة تحميل التحديث الجزئي" : "RETRY PATCH DOWNLOAD & INSTALL")
             : (rtl ? "إعادة محاولة التحميل والتثبيت" : "RETRY DOWNLOAD & INSTALL");
         SetStatus(message, true);

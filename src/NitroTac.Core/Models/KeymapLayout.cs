@@ -23,5 +23,10 @@ public sealed class KeymapLayout
     public int ResolutionHeight { get; set; } = 1080;
     public string? ReferenceImagePath { get; set; }
     public List<KeyBindingPin> Bindings { get; set; } = [];
+    /// <summary>
+    /// Coordinate mapping version the ready layout was generated with. 0 (missing) means the
+    /// legacy horizontal-only squeeze; layouts are rebased on load when it differs from the current mapping.
+    /// </summary>
+    public int MappingVersion { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

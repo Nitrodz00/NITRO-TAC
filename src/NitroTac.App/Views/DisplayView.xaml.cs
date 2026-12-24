@@ -313,13 +313,15 @@ public partial class DisplayView : UserControl
         _binding = true;
         try
         {
-            var opt = GameLoopResolutionCatalog.FindBySize(_profile.Width, _profile.Height);
-            Res720.IsChecked = opt.PubgResolution == 0;
-            Res1080.IsChecked = opt.PubgResolution == 1;
-            Res2K.IsChecked = opt.PubgResolution == 2;
+            Res720.IsChecked = _profile.Width == 1280 && _profile.Height == 720;
+            Res1080.IsChecked = _profile.Width == 1920 && _profile.Height == 1080;
+            Res2K.IsChecked = _profile.Width == 2560 && _profile.Height == 1440;
 
             SelectGraphicsTile(_profile.Quality);
-            SelectComboByTag(ClarityGearCombo, _profile.ClarityGear.ToString());
+            var gearForUi = _profile.ClarityGear == 0 && GameLoopDisplayMapping.ClarityForResolution(_profile.Width, _profile.Height) == 1
+                ? 1
+                : _profile.ClarityGear;
+            SelectComboByTag(ClarityGearCombo, gearForUi.ToString());
             SelectByContent(MatchFpsCombo, _profile.MatchFps.ToString());
             SelectComboByTag(MatchQualityCombo, DisplayProfile.NormalizeInGameTarget(_profile.InGameGraphicsTarget));
             SelectComboByTag(LobbyQualityCombo, DisplayProfile.NormalizeInGameTarget(_profile.InGameLobbyGraphicsTarget));
@@ -518,15 +520,13 @@ public partial class DisplayView : UserControl
         var L = App.State.L;
         var rtl = L.IsRtl;
         string msg;
-        var opt = GameLoopResolutionCatalog.FindBySize(p.Width, p.Height);
+        var opt = GameLoopResolutionCatalog.FindForProfile(p);
         var compat = GameLoopResolutionCatalog.CheckCompatibility(opt, p.RenderApi, App.State.PrimaryGpuName);
         if (!compat.Supported)
         {
-            p.Width = 1920;
-            p.Height = 1080;
             msg = rtl
-                ? $"الإعداد {preset.Name} يتطلب 2K وهو غير مدعوم على كرت الشاشة الحالي — تم خفض الدقة إلى HD 1080P مع بقاء الجرافيك وFPS."
-                : $"{preset.Name} requires Ultra HD 2K, blocked on this GPU — resolution lowered to HD 1080P while graphics/FPS targets stay.";
+                ? $"تم تجهيز الإعداد: {preset.Name}. تنبيه توافق: {compat.Reason} — سيُطبَّق الإعداد المطلوب كما اخترته."
+                : $"Staged preset: {preset.Name}. Compatibility warning: {compat.Reason} The selected resolution will still be applied.";
         }
         else
         {
@@ -674,10 +674,10 @@ public partial class DisplayView : UserControl
         var L = App.State.L;
         var p = ReadProfile();
         var rtl = L.IsRtl;
-        var opt = GameLoopResolutionCatalog.FindBySize(p.Width, p.Height);
+        var opt = GameLoopResolutionCatalog.FindForProfile(p);
         var gpu = App.State.PrimaryGpuName;
         var compat = GameLoopResolutionCatalog.CheckCompatibility(opt, p.RenderApi, gpu);
-        Res2K.IsEnabled = opt.PubgResolution >= 2 ? compat.Supported : true;
+        Res2K.IsEnabled = true;
 
         var lines = new List<string>();
         if (opt.PubgResolution >= 2)
@@ -685,8 +685,8 @@ public partial class DisplayView : UserControl
             if (!compat.Supported)
             {
                 lines.Add(rtl
-                    ? $"Ultra HD 2K محظور: GameLoop يتطلب NVIDIA GTX 1060 أو أعلى (الكرت المكتشف: {gpu})."
-                    : $"Ultra HD 2K blocked: GameLoop requires NVIDIA GTX 1060 or higher (detected GPU: {gpu}).");
+                    ? $"تنبيه توافق 2K/4K: GameLoop يوصي بـ NVIDIA GTX 1060 أو أعلى (الكرت المكتشف: {gpu}). ستُطبَّق الدقة المطلوبة كما اخترتها، لكن الأداء غير مضمون."
+                    : $"2K/4K compatibility warning: GameLoop lists NVIDIA GTX 1060 or higher (detected GPU: {gpu}). The selected resolution will still be applied, but performance is not guaranteed.");
             }
             else if (p.RenderApi != RenderApi.Vulkan)
             {
@@ -702,28 +702,23 @@ public partial class DisplayView : UserControl
             }
         }
 
+        if (_monitorWidth <= 0 || _monitorHeight <= 0)
+            RefreshMonitorMode();
+        var window = WindowSelectionService.Resolve(_windowSelection, CurrentDevice());
         var derivedGear = GameLoopDisplayMapping.ClarityForResolution(p.Width, p.Height);
         if (p.ClarityGear is >= 1 and <= 5 && p.ClarityGear != derivedGear)
         {
             var label = GameLoopDisplayMapping.ClarityGearLabel(p.ClarityGear, p.Width, p.Height);
+            var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(p.ClarityGear, p.Width, p.Height, window.Profile.Aspect);
+            var pubgLabel = GameLoopDisplayMapping.PubgResolutionMenuLabel(
+                GameLoopDisplayMapping.PubgResolutionForProfile(p.ClarityGear, p.Width, p.Height));
             lines.Add(rtl
-                ? $"تجاوز واضح لجودة GameLoop (clarity gear): {label} بينما الدقة {p.Width}×{p.Height}. اختر Auto ليعود المستوى تلقائياً من الدقة؛ حد الشاشة يظل سارياً."
-                : $"GameLoop Quality clarity gear override: {label} while resolution is {p.Width}×{p.Height}. Pick Auto to follow the resolution again; the display cap still applies.");
+                ? $"جودة GameLoop (clarity gear) مضبوطة يدوياً: {label} بينما الدقة الأساسية {p.Width}×{p.Height}. ستُكتب الشاشة الافتراضية {targetW}×{targetH} حسب منظور النافذة مع دقة اللعب {pubgLabel}."
+                : $"GameLoop Quality clarity gear set manually to {label} while base resolution is {p.Width}×{p.Height}. The emulator virtual display will be written as {targetW}×{targetH} for the selected Window aspect with Gaming Resolution {pubgLabel}.");
         }
 
-        var (gearW, gearH) = GameLoopDisplayMapping.ClarityDimensions(p.ClarityGear);
-        var effectiveW = gearW > 0 ? gearW : p.Width;
-        var effectiveH = gearH > 0 ? gearH : p.Height;
-        if (_monitorWidth <= 0 || _monitorHeight <= 0)
-            RefreshMonitorMode();
-        var monW = _monitorWidth;
-        var monH = _monitorHeight;
-        if (monW > 0 && monH > 0 && (effectiveW > monW || effectiveH > monH))
-        {
-            lines.Add(rtl
-                ? $"حد الشاشة: سطح المكتب {monW}×{monH} لكن الحجم المطلوب {effectiveW}×{effectiveH}. GameLoop يحدّ الوضوح (clarity) إلى أقصى دقة للشاشة (مثلاً max clarity 1080p على شاشة 1080p)، لذا قد تُكتب القيمة في Configs.db لكنها تبقى غير متاحة أو تُصغَّر داخل GameLoop حتى يدعم سطح المكتب/الشاشة هذه الدقة."
-                : $"Display cap: your Windows desktop is {monW}×{monH} but the requested render size/clarity is {effectiveW}×{effectiveH}. GameLoop clamps clarity to the monitor maximum (e.g. max clarity 1080p on a 1080p desktop), so it can be written to Configs.db but stay unavailable or downscaled in GameLoop until the desktop mode supports it.");
-        }
+        var desktopNote = GameLoopResolutionCatalog.DesktopWindowNote(p, window.Profile.Aspect, _monitorWidth, _monitorHeight, rtl);
+        if (desktopNote != null) lines.Add(desktopNote);
 
         ResCompatText.Text = string.Join(Environment.NewLine, lines);
     }
@@ -863,16 +858,16 @@ public partial class DisplayView : UserControl
             return;
 
         var p = ReadProfile();
-        var opt = GameLoopResolutionCatalog.FindBySize(p.Width, p.Height);
-        HeroResText.Text = opt.Label;
+        var device = CurrentDevice();
+        var window = WindowSelectionService.Resolve(_windowSelection, device);
+        var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(p.ClarityGear, p.Width, p.Height, window.Profile.Aspect);
+        var targetPubg = GameLoopDisplayMapping.PubgResolutionForProfile(p.ClarityGear, p.Width, p.Height);
+        HeroResText.Text = $"{GameLoopDisplayMapping.PubgResolutionMenuLabel(targetPubg)} · {targetW}×{targetH}";
         HeroDpiText.Text = p.Dpi.ToString();
         HeroQualityText.Text = p.Quality.ToString();
         var f = PubgGraphicsTierCatalog.FindFrame(p.InGameFrameRateTarget);
         HeroMatchText.Text = f != null ? f.Label : p.MatchFpsLabel;
         HeroApiText.Text = p.RenderApi == RenderApi.OpenGLPlus ? "OpenGL+" : p.RenderApi.ToString();
-
-        var device = CurrentDevice();
-        var window = WindowSelectionService.Resolve(_windowSelection, device);
         HeroLayoutText.Text = $"{window.Dimensions} · {window.AspectLabel}";
     }
 

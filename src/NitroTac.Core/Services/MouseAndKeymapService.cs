@@ -175,7 +175,57 @@ public sealed class MouseAndKeymapService
         layout.ProfileId = PerspectiveProfileCatalog.StorageKey(profile);
         layout.ResolutionWidth = profile.Width;
         layout.ResolutionHeight = profile.Height;
+
+        if (layout.MappingVersion != GameLoopKeymapTransform.MappingVersion &&
+            TryRebaseLegacyProfileKeymap(profile, layout))
+        {
+            _store.Save(ProfileFileKey(profile), layout);
+        }
         return layout;
+    }
+
+    /// <summary>
+    /// Saved profiles written before the calibrated mapping (MappingVersion 0/1) hold coordinates
+    /// from the old horizontal squeeze. Rebase them onto the current mapping while keeping the
+    /// user's own pin edits (delta vs the legacy default), so an untouched old layout becomes
+    /// exactly the new default and a customised one keeps its relative tweaks.
+    /// </summary>
+    private bool TryRebaseLegacyProfileKeymap(PerspectiveAspectProfile profile, KeymapLayout layout)
+    {
+        GameLoopKeymapImportService.ParsedKeymap template;
+        try
+        {
+            template = GameLoopKeymapTransform.LoadTemplate(_baseKeymapFile);
+        }
+        catch
+        {
+            return false;
+        }
+        if (string.IsNullOrEmpty(template.SolutionXml)) return false;
+
+        var legacy = PerspectiveKeymapCatalog.CreateReadyLegacy(profile, template);
+        var fresh = PerspectiveKeymapCatalog.CreateReady(profile, template);
+        var legacyById = new Dictionary<string, KeyBindingPin>(StringComparer.Ordinal);
+        foreach (var pin in legacy.Bindings) legacyById[pin.Id] = pin;
+        var freshById = new Dictionary<string, KeyBindingPin>(StringComparer.Ordinal);
+        foreach (var pin in fresh.Bindings) freshById[pin.Id] = pin;
+
+        var sameOrder = layout.Bindings.Count == legacy.Bindings.Count && layout.Bindings.Count == fresh.Bindings.Count;
+        for (var i = 0; i < layout.Bindings.Count; i++)
+        {
+            var pin = layout.Bindings[i];
+            if (!legacyById.TryGetValue(pin.Id, out var oldDefault) || !freshById.TryGetValue(pin.Id, out var newDefault))
+            {
+                if (!sameOrder) continue;
+                oldDefault = legacy.Bindings[i];
+                newDefault = fresh.Bindings[i];
+            }
+            pin.XPercent = Math.Round(newDefault.XPercent + (pin.XPercent - oldDefault.XPercent), 2);
+            pin.YPercent = Math.Round(newDefault.YPercent + (pin.YPercent - oldDefault.YPercent), 2);
+        }
+        layout.MappingVersion = GameLoopKeymapTransform.MappingVersion;
+        SanitizeLayout(layout);
+        return true;
     }
 
     public void SaveProfileKeymap(PerspectiveAspectProfile profile, KeymapLayout layout)

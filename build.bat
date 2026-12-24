@@ -3,6 +3,14 @@ setlocal
 cd /d "%~dp0"
 echo === NITRO TAC Build, Test & Installer ===
 
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\get-version.ps1"`) do set "APP_VERSION=%%v"
+if not defined APP_VERSION (
+  echo ERROR: Could not read version from Directory.Build.props.
+  exit /b 1
+)
+set "APP_VERSION4=%APP_VERSION%.0"
+echo Version: %APP_VERSION%
+
 dotnet build NITRO_TAC.slnx -c Release --nologo
 if errorlevel 1 exit /b 1
 
@@ -49,7 +57,7 @@ if not exist "%ISCC%" (
 )
 
 echo Compiling installer with "%ISCC%"...
-"%ISCC%" "installer\NITRO_TAC.iss"
+"%ISCC%" "/DMyAppVersion=%APP_VERSION%" "/DMyAppShortVersion=%APP_VERSION%" "/DMyAppVersion4=%APP_VERSION4%" "installer\NITRO_TAC.iss"
 if errorlevel 1 exit /b 1
 
 echo.

@@ -24,14 +24,12 @@ public static class GameLoopResolutionCatalog
     public static GameLoopResolutionOption FindByResolution(int pubgResolution) =>
         Options.FirstOrDefault(o => o.PubgResolution == pubgResolution) ?? Options[0];
 
-    public static GameLoopResolutionOption FindBySize(int width, int height)
-    {
-        foreach (var option in Options)
-            if (option.Width == width && option.Height == height) return option;
-        // Older profiles may still hold 4K: the tool offers PUBG's real options, so map high tiers to 2K.
-        if (width >= 2560 || height >= 1440) return Options[2];
-        return Options[0];
-    }
+    public static GameLoopResolutionOption FindBySize(int width, int height) =>
+        FindByResolution(GameLoopDisplayMapping.PubgResolutionFor(width, height));
+
+    /// <summary>Resolution option for a full profile: explicit Quality gear (4K/2K) wins over the base resolution tile.</summary>
+    public static GameLoopResolutionOption FindForProfile(DisplayProfile profile) =>
+        FindByResolution(GameLoopDisplayMapping.PubgResolutionForProfile(profile.ClarityGear, profile.Width, profile.Height));
 
     public static ResolutionCompatibility CheckCompatibility(GameLoopResolutionOption option, RenderApi api, string? gpuName)
     {
@@ -62,16 +60,24 @@ public static class GameLoopResolutionCatalog
     }
 
     /// <summary>
-    /// GameLoop caps the render clarity gear to the Windows monitor's maximum (its log reports
-    /// "max clarity: 1080p" on a 1920×1080 desktop). A larger requested render size is still written,
-    /// but GameLoop will clamp or refuse to show it, so the user must be warned honestly.
+    /// Explains that a 2K/4K target larger than the Windows desktop still gets written explicitly to
+    /// GameLoop (Configs.db resolution/landscape size + clarity gear), so the emulator creates a
+    /// virtual display of the requested size. Only the visible host window is bounded by the desktop
+    /// area — the game still renders at the requested resolution.
     /// </summary>
-    public static string? MonitorCapWarning(int renderWidth, int renderHeight, int monitorWidth, int monitorHeight)
+    public static string? DesktopWindowNote(DisplayProfile profile, double canvasAspect, int monitorWidth, int monitorHeight, bool rtl = false)
     {
-        if (monitorWidth <= 0 || monitorHeight <= 0 || renderWidth <= 0 || renderHeight <= 0) return null;
-        if (renderWidth <= monitorWidth && renderHeight <= monitorHeight) return null;
-        return $"Display cap: your Windows desktop is {monitorWidth}×{monitorHeight}, but the requested render size/clarity is {renderWidth}×{renderHeight}. " +
-               $"GameLoop clamps clarity to the monitor maximum (its log reports max clarity 1080p on a 1080p desktop), so {renderWidth}×{renderHeight} can be written to Configs.db but will stay unavailable or downscaled in GameLoop until the monitor/desktop mode supports it.";
+        if (monitorWidth <= 0 || monitorHeight <= 0) return null;
+        var (targetW, targetH) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, profile.Width, profile.Height, canvasAspect);
+        if (targetW <= 0 || targetH <= 0) return null;
+        if (targetW <= monitorWidth && targetH <= monitorHeight) return null;
+
+        var quality = GameLoopDisplayMapping.ClarityGearLabel(profile.ClarityGear, profile.Width, profile.Height);
+        var pubg = GameLoopDisplayMapping.PubgResolutionForProfile(profile.ClarityGear, profile.Width, profile.Height);
+        var pubgLabel = GameLoopDisplayMapping.PubgResolutionMenuLabel(pubg);
+        return rtl
+            ? $"ملاحظة سطح المكتب: شاشتك {monitorWidth}×{monitorHeight}. ستُكتب الدقة {targetW}×{targetH} صراحةً في Configs.db (الجودة {quality}، دقة اللعب {pubgLabel}) ليُنشئ GameLoop شاشة افتراضية بهذا الحجم ويُكبَّر المحاكي. نافذة GameLoop الظاهرة تبقى محدودة بمساحة سطح المكتب، لكن الشاشة الافتراضية واللعبة تعملان بالدقة المطلوبة."
+            : $"Desktop note: your Windows desktop is {monitorWidth}×{monitorHeight}. NITRO TAC writes {targetW}×{targetH} explicitly to Configs.db (Quality {quality}, Gaming Resolution {pubgLabel}) so GameLoop creates a virtual display of that size and the emulator renders larger. The visible GameLoop window stays limited by the desktop area, while the virtual display and game run at the requested size.";
     }
 
     public static string? ReadPrimaryGpuName()

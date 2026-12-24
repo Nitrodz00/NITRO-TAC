@@ -118,6 +118,20 @@ public sealed class AppContextState : IDisposable
         NotifyStatus(L.IsRtl ? "تم حفظ الإعدادات بنجاح." : "Settings saved.");
     }
 
+    public void ToggleMusic()
+    {
+        Music.Toggle();
+        Settings.MusicPlaybackEnabled = Music.IsEnabled;
+        Store.Save("settings.json", Settings);
+    }
+
+    public void StepMusicVolume(int direction)
+    {
+        Music.StepVolume(direction);
+        Settings.MusicVolume = Music.Volume;
+        Store.Save("settings.json", Settings);
+    }
+
     public void NotifyStatus(string text) => StatusMessage?.Invoke(text);
 
     /// <summary>Builds Session Guard options from saved settings. Invalid CPU specs fall back to auto.</summary>
@@ -442,7 +456,7 @@ public sealed class AppContextState : IDisposable
 
             Step("Writing emulator settings to Windows registry and Configs.db...",
                 "كتابة إعدادات المحاكي إلى الريجستري وConfigs.db...");
-            displayRes = await Task.Run(() => DisplayConfig.Apply(profile, InstallInfo, Settings.AutoBackupBeforeApply, applyAspect: false, enableAdb: true));
+            displayRes = await Task.Run(() => DisplayConfig.Apply(profile, InstallInfo, Settings.AutoBackupBeforeApply, applyAspect: false, enableAdb: true, canvasAspect: resolvedWindow.Profile.Aspect));
             Step(displayRes.Success ? "Emulator settings written and verified." : "Emulator settings reported a problem (see result below).",
                 displayRes.Success ? "تمت كتابة إعدادات المحاكي والتحقق منها." : "أبلغت إعدادات المحاكي عن مشكلة (انظر النتيجة أدناه).");
             if (!displayRes.Success) warnings.Add(displayRes.Message);
@@ -581,7 +595,7 @@ public sealed class AppContextState : IDisposable
                                 }
                             }
                         }
-                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl);
+                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl, canvasAspect: resolvedWindow.Profile.Aspect);
                     }
                     else
                     {
@@ -598,7 +612,7 @@ public sealed class AppContextState : IDisposable
                         relaunchedPubg ? "تم إغلاق GameLoop وإعادة تشغيل PUBG Mobile تلقائياً."
                                        : "تعذرت إعادة تشغيل PUBG: " + launchMessage);
                     if (relaunchedPubg)
-                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl);
+                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl, canvasAspect: resolvedWindow.Profile.Aspect);
                 }
                 else
                 {
@@ -606,7 +620,7 @@ public sealed class AppContextState : IDisposable
                     Step(restartedGameLoop ? "GameLoop restarted automatically." : "Could not restart GameLoop: " + launchMessage,
                         restartedGameLoop ? "تمت إعادة تشغيل GameLoop تلقائياً." : "تعذرت إعادة تشغيل GameLoop: " + launchMessage);
                     if (restartedGameLoop)
-                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl);
+                        logCheck = await GameLoopLogVerifier.VerifyAsync(InstallInfo, profile, logOffset, rtl, canvasAspect: resolvedWindow.Profile.Aspect);
                 }
             }
 

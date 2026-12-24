@@ -32,13 +32,54 @@ public sealed record KeymapProfileApplyResult(
 public sealed record KeymapProfileRestoreResult(bool Success, string Message);
 
 /// <summary>
-/// Transforms the ready GL FINAL keymap XML for any perspective canvas. Only horizontal
-/// coordinates are adapted (Y is shared), and the 16:9 canvas is an exact identity transform.
+/// Transforms the ready GL FINAL keymap XML for any perspective canvas. 16:9 is an exact
+/// identity transform. Narrower canvases (iPad 4:3 and in-between aspects) use a calibrated
+/// per-key layout measured from a live 4:3 GameLoop capture; only the keys whose HUD controls
+/// really move on iPad are shifted and everything else keeps its GL FINAL position. Wider
+/// canvases keep the horizontal spread on X only.
 /// </summary>
 public static class GameLoopKeymapTransform
 {
     public const string BaseSolutionId = "1797819363767";
     public const double ReferenceAspect = 16.0 / 9.0;
+    public const double FourThreeAspect = 4.0 / 3.0;
+    public const int MappingVersion = 2;
+
+    private const double NestedShiftRadius = 0.15;
+
+    /// <summary>
+    /// Calibrated 4:3 displacement per top-level element index, measured from a live 1440×1080
+    /// GameLoop capture. GameLoop draws a key at its stored point (top-left of the key slot, or
+    /// the control centre for WASD and the fire button) and injects the touch at the slot centre,
+    /// so each shift moves the control centre onto the live HUD icon. Unlisted keys keep identity.
+    /// Tab and I are anchored on their "Backpage" switch point: that is the point GameLoop uses
+    /// in the normal HUD (the visible Tab badge is drawn from it, not from the outer point).
+    /// </summary>
+    private static readonly Dictionary<int, (double Dx, double Dy)> CalibratedShift43 = new()
+    {
+        [35] = (+0.014041, -0.002220), // LMB fire → live fire button centre (73, 550)
+        [27] = (-0.008483, +0.098888), // Q lean left → peek-left icon (146, 707)
+        [19] = (-0.013451, +0.098888), // E lean right → peek-right icon (225, 707)
+        [34] = (+0.034665, +0.000700), // WASD joystick centre (256.5, 848)
+        [29] = (-0.008990, +0.007753), // V view switch → FPP icon (270, 993)
+        [3]  = (-0.033436, +0.009008), // Tab backpack (Backpage point) → backpack icon (70, 1024)
+        [23] = (-0.024617, +0.009934), // I backpack (Backpage point) → backpack icon (70, 1024)
+        [30] = (-0.006248, -0.000008), // Z prone → prone icon (1361, 1041)
+        [25] = (-0.006248, -0.000008), // L prone → prone icon (1361, 1041)
+        [7]  = (-0.022054, +0.037875), // Space jump → jump icon (1396, 896)
+        [6]  = (-0.006459, -0.031912), // Esc settings → gear icon (1278, 24)
+        [43] = (+0.009261, -0.036745), // T broadcast → speaker icon (1277, 80)
+        [44] = (+0.006786, -0.087632), // Y voice → mic icon (1277, 116)
+        [33] = (-0.017056, -0.132052), // = sprint → running-man icon (1235, 117.5)
+        [31] = (+0.074030, +0.029167), // F4 emote → emote icon (1233, 80)
+    };
+
+    /// <summary>Anchor bases that differ from the outer element point (Tab/I use the Backpage switch point).</summary>
+    private static readonly Dictionary<int, (double X, double Y)> AnchorBase43 = new()
+    {
+        [3] = (0.063714, 0.926177),
+        [23] = (0.063714, 0.926177),
+    };
 
     public const string ModeKey = "keymap_mode.unlogin.com.tencent.ig.5";
     public const string LastModeKey = "lastmodeid.unlogin.com.tencent.ig";
@@ -79,11 +120,11 @@ public static class GameLoopKeymapTransform
     }
 
     /// <summary>
-    /// Maps a normalized X coordinate from the 16:9 reference canvas onto the target aspect.
-    /// Edges stay anchored, the centre stays fixed, and interior keys drift toward the centre on
-    /// narrower canvases or spread outward on wider canvases. 16:9 returns the value unchanged.
+    /// Legacy horizontal mapping (MappingVersion 0/1): squeezed interior keys toward the centre
+    /// on narrower canvases and spread them outward on wider ones. 16:9 is identity. Kept for
+    /// rebasing previously saved layouts; new layouts use <see cref="MapPoint"/> instead.
     /// </summary>
-    public static double MapX(double x, double aspect)
+    public static double LegacyMapX(double x, double aspect)
     {
         if (x <= 0 || x >= 1) return x;
         if (aspect <= 0) return x;
@@ -94,6 +135,44 @@ public static class GameLoopKeymapTransform
         var factor = 1 + (k - 1) * weight;
         var mapped = x <= 0.5 ? x * factor : 1 - (1 - x) * factor;
         return Math.Clamp(mapped, 0.004, 0.996);
+    }
+
+    /// <summary>
+    /// Horizontal spread for ultrawide canvases only. 16:9 and narrower canvases do not squeeze
+    /// X globally any more — narrow layouts are calibrated per key in <see cref="MapPoint"/>.
+    /// </summary>
+    public static double MapX(double x, double aspect)
+    {
+        if (aspect <= ReferenceAspect) return x;
+        return LegacyMapX(x, aspect);
+    }
+
+    /// <summary>How strongly the calibrated 4:3 layout applies at this aspect (0 at 16:9, 1 at 4:3 and narrower).</summary>
+    public static double AspectBlend(double aspect)
+    {
+        if (aspect <= 0 || aspect >= ReferenceAspect) return 0;
+        if (aspect <= FourThreeAspect) return 1;
+        return Math.Clamp((ReferenceAspect - aspect) / (ReferenceAspect - FourThreeAspect), 0, 1);
+    }
+
+    private static (double X, double Y) ElementShift(int index, double aspect)
+    {
+        var t = AspectBlend(aspect);
+        if (t <= 0 || !CalibratedShift43.TryGetValue(index, out var shift)) return (0, 0);
+        return (shift.Dx * t, shift.Dy * t);
+    }
+
+    /// <summary>
+    /// Maps a normalized base point of element <paramref name="index"/> onto the target aspect.
+    /// 16:9 is exact identity; ultrawide spreads X only; narrower canvases blend the calibrated
+    /// 4:3 layout by aspect so the iPad map matches the live HUD.
+    /// </summary>
+    public static (double X, double Y) MapPoint(int index, double x, double y, double aspect)
+    {
+        if (aspect > ReferenceAspect + 0.005)
+            return (MapX(x, aspect), Math.Clamp(y, 0.004, 0.996));
+        var (sx, sy) = ElementShift(index, aspect);
+        return (Math.Clamp(x + sx, 0.004, 0.996), Math.Clamp(y + sy, 0.004, 0.996));
     }
 
     public static string SolutionIdFor(PerspectiveAspectProfile profile)
@@ -233,36 +312,103 @@ public static class GameLoopKeymapTransform
         {
             index++;
             overrideByIndex.TryGetValue(index, out var ov);
-            return TransformElement(match.Value, aspect, ov);
+            return TransformElement(match.Value, index, aspect, ov);
         }, RegexOptions.Singleline);
     }
 
-    private static string TransformElement(string element, double aspect, KeymapPointOverride? ov)
+    private static string TransformElement(string element, int index, double aspect, KeymapPointOverride? ov)
     {
-        var dx = 0.0;
-        var dy = 0.0;
-        if (ov != null)
-        {
-            var openEnd = element.IndexOf('>');
-            var head = openEnd >= 0 ? element[..(openEnd + 1)] : element;
-            var baseX = ReadDouble(head, "Point_X");
-            var baseY = ReadDouble(head, "Point_Y");
-            dx = ov.X - MapX(baseX, aspect);
-            dy = ov.Y - baseY;
-        }
+        var openEnd = element.IndexOf('>');
+        var headEnd = openEnd >= 0 ? openEnd : element.Length;
+        var baseX = ReadDouble(element[..headEnd], "Point_X");
+        var baseY = ReadDouble(element[..headEnd], "Point_Y");
+        var (mappedX, mappedY) = MapPoint(index, baseX, baseY, aspect);
+        var dx = ov != null ? ov.X - mappedX : 0.0;
+        var dy = ov != null ? ov.Y - mappedY : 0.0;
+        var isWide = aspect > ReferenceAspect + 0.005;
+        var (shiftX, shiftY) = ElementShift(index, aspect);
+        var (anchorX, anchorY) = AnchorBase43.TryGetValue(index, out var anchor) ? anchor : (baseX, baseY);
 
-        element = Regex.Replace(element, @"\b(Point_X|Point_Y|Click_X|Click_Y)=""([^""]*)""", m =>
+        var matches = Regex.Matches(element, @"\b(Point_X|Point_Y|Click_X|Click_Y)=""([^""]*)""");
+        if (matches.Count > 0)
         {
-            var attr = m.Groups[1].Value;
-            var raw = m.Groups[2].Value;
-            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return m.Value;
-            if (v < 0 || v > 1) return m.Value;
-            var mapped = attr.EndsWith("_X", StringComparison.Ordinal)
-                ? MapX(v, aspect) + dx
-                : v + dy;
-            mapped = Math.Clamp(mapped, 0.004, 0.996);
-            return $"{attr}=\"{mapped.ToString("0.000000", CultureInfo.InvariantCulture)}\"";
-        });
+            var sb = new StringBuilder(element.Length + 256);
+            var cursor = 0;
+            for (var i = 0; i < matches.Count; i++)
+            {
+                var m = matches[i];
+                var attr = m.Groups[1].Value;
+                string? replacement = null;
+                var advanceTo = m.Index + m.Length;
+
+                var isXAttr = attr.EndsWith("_X", StringComparison.Ordinal);
+                Match? ym = null;
+                if (isXAttr && i + 1 < matches.Count &&
+                    matches[i + 1].Groups[1].Value == (attr == "Point_X" ? "Point_Y" : "Click_Y"))
+                    ym = matches[i + 1];
+
+                if (ym != null &&
+                    double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var vx) &&
+                    double.TryParse(ym.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var vy) &&
+                    vx >= 0 && vx <= 1 && vy >= 0 && vy <= 1)
+                {
+                    double nx, ny;
+                    if (m.Index < headEnd && attr == "Point_X")
+                    {
+                        // The element's own point: calibrated target (+ user override delta).
+                        nx = mappedX + dx;
+                        ny = mappedY + dy;
+                    }
+                    else
+                    {
+                        // Switch-operation / MultiPoint children and Click_* attributes. Children close
+                        // to the anchor follow the element's calibrated shift; far-away children keep
+                        // their base position, and only a user override moves them with the key.
+                        var near = attr == "Click_X" ||
+                                   (Math.Abs(vx - anchorX) <= NestedShiftRadius && Math.Abs(vy - anchorY) <= NestedShiftRadius);
+                        if (isWide)
+                        {
+                            nx = MapX(vx, aspect) + dx;
+                            ny = vy + dy;
+                        }
+                        else
+                        {
+                            nx = vx + (near ? shiftX : 0) + dx;
+                            ny = vy + (near ? shiftY : 0) + dy;
+                        }
+                    }
+                    nx = Math.Clamp(nx, 0.004, 0.996);
+                    ny = Math.Clamp(ny, 0.004, 0.996);
+                    sb.Append(element, cursor, m.Index - cursor);
+                    sb.Append(attr).Append("=\"").Append(nx.ToString("0.000000", CultureInfo.InvariantCulture)).Append('"');
+                    sb.Append(element, m.Index + m.Length, ym.Index - (m.Index + m.Length));
+                    sb.Append(ym.Groups[1].Value).Append("=\"").Append(ny.ToString("0.000000", CultureInfo.InvariantCulture)).Append('"');
+                    cursor = ym.Index + ym.Length;
+                    i++;
+                    continue;
+                }
+
+                if (double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) &&
+                    v >= 0 && v <= 1)
+                {
+                    double mapped;
+                    if (m.Index < headEnd && attr is "Point_X" or "Point_Y")
+                        mapped = (attr == "Point_X" ? mappedX : mappedY) + (isXAttr ? dx : dy);
+                    else if (isWide)
+                        mapped = (isXAttr ? MapX(v, aspect) : v) + (isXAttr ? dx : dy);
+                    else
+                        mapped = v + (isXAttr ? dx : dy);
+                    mapped = Math.Clamp(mapped, 0.004, 0.996);
+                    replacement = $"{attr}=\"{mapped.ToString("0.000000", CultureInfo.InvariantCulture)}\"";
+                }
+
+                sb.Append(element, cursor, m.Index - cursor);
+                sb.Append(replacement ?? element.Substring(m.Index, advanceTo - m.Index));
+                cursor = advanceTo;
+            }
+            sb.Append(element, cursor, element.Length - cursor);
+            element = sb.ToString();
+        }
 
         element = Regex.Replace(element, @"MacroInst=""([^""]*)""", m =>
         {
