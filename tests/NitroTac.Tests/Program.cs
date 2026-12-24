@@ -142,11 +142,11 @@ try
     Check("JsonStore saves atomically and loads back accurately", () =>
     {
         var store = new JsonStore(Path.Combine(tempRoot, "store1"));
-        var settings = new AppSettings { Language = "ar", AutoBackupBeforeApply = false, LastProfileName = "Test" };
+        var settings = new AppSettings { Language = "ar", AutoBackupBeforeApply = false, LastProfileName = "Test", QuickStartGuideCompleted = true };
         store.Save("settings.json", settings);
         Assert(!File.Exists(store.GetPath("settings.json.tmp")), "Temp file should be removed");
         var loaded = store.Load("settings.json", () => new AppSettings());
-        Assert(loaded.Language == "ar" && !loaded.AutoBackupBeforeApply, "Settings round-trip failed");
+        Assert(loaded.Language == "ar" && !loaded.AutoBackupBeforeApply && loaded.QuickStartGuideCompleted, "Settings round-trip failed");
     });
 
     Check("DisplayConfigService preview diff & backup/restore (safe mode)", () =>
@@ -1925,6 +1925,77 @@ try
         var undo = svc.UndoLast();
         Assert(undo.Steps.All(s => !s.Contains("outside.sav", StringComparison.OrdinalIgnoreCase)),
             "Tampered pointer must never be used for restore");
+    });
+    Check("UpdateService parses tags, formats versions and compares releases", () =>
+    {
+        Assert(UpdateService.TryParseTagVersion("v3.1.0", out var v1) && UpdateService.FormatVersion(v1) == "3.1.0", $"v3.1.0 parse failed: {v1}");
+        Assert(UpdateService.TryParseTagVersion("3.0.1-beta", out var v2) && v2 == new Version(3, 0, 1, 0), "Suffix tag parse failed");
+        Assert(UpdateService.TryParseTagVersion("V4.2.1.7+meta", out var v3) && UpdateService.FormatVersion(v3) == "4.2.1.7", "Four-part tag parse failed");
+        Assert(!UpdateService.TryParseTagVersion("nightly", out _), "Non-version tag must fail");
+        Assert(!UpdateService.TryParseTagVersion("1", out _), "Single-part tag must fail");
+        Assert(UpdateService.IsNewer(new Version(3, 0, 1), new Version(3, 1, 0)), "3.1.0 must be newer than 3.0.1");
+        Assert(!UpdateService.IsNewer(new Version(3, 1, 0), new Version(3, 1, 0, 0)), "Equal normalized versions must not be newer");
+        Assert(!UpdateService.IsNewer(new Version(4, 0, 0), new Version(3, 9, 9)), "Older release must not be newer");
+        Assert(UpdateService.NormalizeVersion(new Version(3, 0)) == new Version(3, 0, 0, 0), "NormalizeVersion must pad missing parts");
+    });
+
+    Check("UpdateService.ParseLatestRelease selects installer, checksums and skips drafts", () =>
+    {
+        var json = """
+        {"tag_name":"v3.1.0","name":"NITRO TAC 3.1.0","body":"# Notes\n- Music player","html_url":"https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.1.0","published_at":"2026-12-24T10:00:00Z","draft":false,"prerelease":false,"assets":[{"name":"readme.txt","browser_download_url":"https://example.test/readme.txt","size":10},{"name":"NITRO_TAC_3.1.0_Setup.exe","browser_download_url":"https://example.test/setup.exe","size":123456},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/SHA256SUMS.txt","size":128}]}
+        """;
+        var release = UpdateService.ParseLatestRelease(json);
+        Assert(release != null, "Valid release must parse");
+        Assert(release!.VersionText == "3.1.0" && release.TagName == "v3.1.0" && release.Body.Contains("Music player"), "Release metadata mismatch");
+        Assert(release.Installer?.Name == "NITRO_TAC_3.1.0_Setup.exe" && release.Installer.Size == 123456, "Installer asset not selected");
+        Assert(release.Checksums?.Name == "SHA256SUMS.txt" && release.PublishedAt.HasValue, "Checksum asset/published date missing");
+
+        Assert(UpdateService.ParseLatestRelease(json.Replace("\"draft\":false", "\"draft\":true")) == null, "Draft release must be ignored");
+        Assert(UpdateService.ParseLatestRelease(json.Replace("\"prerelease\":false", "\"prerelease\":true")) == null, "Prerelease must be ignored");
+        Assert(UpdateService.ParseLatestRelease("{\"tag_name\":\"bad\"}") == null, "Invalid tag must return null");
+    });
+
+    Check("UpdateService.EvaluateLatest detects mandatory updates and reports invalid feeds", () =>
+    {
+        var json = """{"tag_name":"v3.1.0","body":"notes","assets":[{"name":"NITRO_TAC_3.1.0_Setup.exe","browser_download_url":"https://example.test/setup.exe","size":1},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums","size":1}]}""";
+        var available = UpdateService.EvaluateLatest(json, new Version(3, 0, 1));
+        Assert(available.Success && available.UpdateAvailable && available.LatestVersionText == "3.1.0" && available.CurrentVersionText == "3.0.1",
+            "Expected update available from 3.0.1 to 3.1.0");
+        var upToDate = UpdateService.EvaluateLatest(json, new Version(3, 1, 0));
+        Assert(upToDate.Success && !upToDate.UpdateAvailable, "Same version must not report update available");
+        var bad = UpdateService.EvaluateLatest("{not-json", new Version(3, 0, 1));
+        Assert(!bad.Success && !string.IsNullOrWhiteSpace(bad.Error), "Malformed JSON must fail safely");
+    });
+
+    Check("UpdateService.TryParseChecksum parses SHA256SUMS lines strictly", () =>
+    {
+        var hashA = new string('a', 64);
+        var hashB = new string('b', 64);
+        var sums = $"{hashA} *NITRO_TAC_3.1.0_Setup.exe\r\n{hashB}  other-file.exe\nnot-a-hash  NITRO_TAC_3.1.0_Setup.exe\n";
+        Assert(UpdateService.TryParseChecksum(sums, "NITRO_TAC_3.1.0_Setup.exe", out var parsed) && parsed == hashA,
+            "Checksum line with * prefix failed");
+        Assert(!UpdateService.TryParseChecksum(sums, "missing.exe", out _), "Unknown file must not match");
+        Assert(!UpdateService.TryParseChecksum("garbage", "NITRO_TAC_3.1.0_Setup.exe", out _), "Malformed sums must fail");
+        Assert(!UpdateService.TryParseChecksum(null, "NITRO_TAC_3.1.0_Setup.exe", out _), "Null sums must fail");
+    });
+
+    Check("UpdateService.DownloadInstallerAsync refuses unverifiable releases before any network call", () =>
+    {
+        var noInstaller = new UpdateReleaseInfo { Checksums = new UpdateAsset("SHA256SUMS.txt", "https://example.test/sums", 1) };
+        var r1 = UpdateService.DownloadInstallerAsync(noInstaller, Path.Combine(tempRoot, "upd1")).GetAwaiter().GetResult();
+        Assert(!r1.Success && r1.Error.Contains("installer", StringComparison.OrdinalIgnoreCase), "Missing installer must fail: " + r1.Error);
+
+        var noSums = new UpdateReleaseInfo { Installer = new UpdateAsset("NITRO_TAC_3.1.0_Setup.exe", "https://example.test/setup.exe", 1) };
+        var r2 = UpdateService.DownloadInstallerAsync(noSums, Path.Combine(tempRoot, "upd2")).GetAwaiter().GetResult();
+        Assert(!r2.Success && r2.Error.Contains("SHA256SUMS", StringComparison.OrdinalIgnoreCase), "Missing checksums must fail: " + r2.Error);
+
+        var badName = new UpdateReleaseInfo
+        {
+            Installer = new UpdateAsset("malware.zip", "https://example.test/x.zip", 1),
+            Checksums = new UpdateAsset("SHA256SUMS.txt", "https://example.test/sums", 1)
+        };
+        var r3 = UpdateService.DownloadInstallerAsync(badName, Path.Combine(tempRoot, "upd3")).GetAwaiter().GetResult();
+        Assert(!r3.Success && r3.Error.Contains("invalid", StringComparison.OrdinalIgnoreCase), "Non-EXE installer must fail: " + r3.Error);
     });
 }
 finally

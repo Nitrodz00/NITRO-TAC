@@ -23,5 +23,6 @@ public sealed class AppSettings
     public bool ApplySessionSettingsOnOptimize { get; set; } = true;
     public string LastProfileName { get; set; } = "Balanced 1080p · 90 FPS";
     public bool RestoreSessionOnStartupPrompt { get; set; } = true;
+    public bool QuickStartGuideCompleted { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

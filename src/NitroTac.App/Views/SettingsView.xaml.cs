@@ -24,6 +24,7 @@ public partial class SettingsView : UserControl
         GuideTitle.Text = isAr ? "دليل البدء السريع" : "Quick start guide";
         GuideDesc.Text = isAr ? "تعرّف على أماكن الإعدادات وكيف يحمي حارس الجلسة جهازك." : "Learn where every setting lives and how Session Guard protects your PC.";
         GuideBtn.Content = isAr ? "فتح الدليل" : "Open guide";
+        QuickStartBtn.Content = isAr ? "فتح GUIDE QUICK START" : "Open GUIDE QUICK START";
         ShortcutTitle.Text = isAr ? "اختصار اللعبة على سطح المكتب" : "Desktop game shortcut";
         ShortcutDesc.Text = isAr
             ? "ينشئ اختصار PUBG MOBILE على سطح المكتب يفتح اللعبة مباشرة بدون المرور بواجهة متجر GameLoop، وبأيقونة اللعبة الأصلية."
@@ -45,6 +46,14 @@ public partial class SettingsView : UserControl
         StartupDesc.Text = isAr ? "منع إقلاع GameLoop تلقائياً عند تشغيل Windows." : "Prevent GameLoop from launching automatically when Windows boots.";
         SaveBtn.Content = state.L["Settings.Save"];
         OpenDataBtn.Content = state.L["Settings.OpenData"];
+        UpdateTitle.Text = isAr ? "تحديثات التطبيق" : "Application updates";
+        UpdateDesc.Text = isAr
+            ? "تتحقق NITRO TAC من إصدارات GitHub عند التشغيل. عند توفر إصدار أحدث تُفتح نافذة تحديث إجبارية مع تفاصيل الإضافات."
+            : "NITRO TAC checks GitHub Releases at startup. If a newer version exists, the mandatory update window opens with the full release notes.";
+        CheckUpdateBtn.Content = isAr ? "التحقق من التحديثات" : "Check for updates";
+        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1)));
+        VersionText.Text = isAr ? $"الإصدار المثبت: {current}" : $"Installed version: {current}";
+        UpdateStatusText.Text = isAr ? "لم يتم التحقق بعد." : "Not checked yet.";
 
         LangCombo.SelectedIndex = state.Settings.Language == "ar" ? 1 : 0;
         AutoBackupCheck.IsChecked = state.Settings.AutoBackupBeforeApply;
@@ -70,6 +79,16 @@ public partial class SettingsView : UserControl
     private void OnOpenGuide(object sender, RoutedEventArgs e)
     {
         var win = new GuideWindow { Owner = Window.GetWindow(this) };
+        win.ShowDialog();
+    }
+
+    private void OnOpenQuickStart(object sender, RoutedEventArgs e)
+    {
+        var win = new GuideQuickStartWindow
+        {
+            Owner = Window.GetWindow(this),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
         win.ShowDialog();
     }
 
@@ -184,6 +203,52 @@ public partial class SettingsView : UserControl
         state.SaveSettings();
         PathBox.Text = state.Settings.GameLoopInstallPathOverride ?? state.InstallInfo.RootPath ?? string.Empty;
         StatusText.Text = state.L.IsRtl ? "تم حفظ جميع الإعدادات بنجاح." : "All settings saved cleanly.";
+    }
+
+    private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        var isAr = state.L.IsRtl;
+        CheckUpdateBtn.IsEnabled = false;
+        UpdateStatusText.Text = isAr ? "جارٍ التحقق من GitHub Releases..." : "Checking GitHub Releases...";
+        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1));
+        var result = await UpdateService.CheckForUpdateAsync(current);
+        if (!result.Success)
+        {
+            UpdateStatusText.Text = isAr
+                ? "تعذر التحقق من التحديثات: " + result.Error
+                : "Could not check for updates: " + result.Error;
+            CheckUpdateBtn.IsEnabled = true;
+            return;
+        }
+        if (!result.UpdateAvailable || result.Release == null)
+        {
+            UpdateStatusText.Text = isAr
+                ? $"أنت تستخدم أحدث إصدار ({result.CurrentVersionText})."
+                : $"You are running the latest version ({result.CurrentVersionText}).";
+            CheckUpdateBtn.IsEnabled = true;
+            return;
+        }
+
+        UpdateStatusText.Text = isAr
+            ? $"الإصدار {result.LatestVersionText} متوفر — سيتم فتح نافذة التحديث الإجبارية."
+            : $"Version {result.LatestVersionText} is available — opening the mandatory update window.";
+        try
+        {
+            var win = new UpdateWindow(result.Release)
+            {
+                Owner = Window.GetWindow(this),
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            win.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText.Text = isAr ? "تعذر فتح نافذة التحديث: " + ex.Message : "Could not open the update window: " + ex.Message;
+            CheckUpdateBtn.IsEnabled = true;
+            return;
+        }
+        Application.Current.Shutdown(0);
     }
 
     private void OnOpenData(object sender, RoutedEventArgs e)

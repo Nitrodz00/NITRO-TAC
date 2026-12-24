@@ -1,0 +1,202 @@
+<Window x:Class="NitroTac.App.Views.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="NITRO TAC — Required Update"
+        Width="1060" Height="800"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="True"
+        Topmost="True"
+        Opacity="0">
+    <Border Margin="14" CornerRadius="18" BorderThickness="1.5" Background="#FC050D0D"
+            BorderBrush="{StaticResource AccentBrush}" Effect="{StaticResource NeonGlowEffect}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Height="3" VerticalAlignment="Top" CornerRadius="17,17,0,0" Panel.ZIndex="3" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#39FF14" Offset="0"/>
+                        <GradientStop Color="#00D9B5" Offset="0.55"/>
+                        <GradientStop Color="#FFC400" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Header -->
+            <Border Grid.Row="0" CornerRadius="17,17,0,0" Padding="22,18,18,14" ClipToBounds="True"
+                    MouseLeftButtonDown="OnHeaderMouseDown">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FF2A1810" Offset="0"/>
+                        <GradientStop Color="#FF0B241D" Offset="0.5"/>
+                        <GradientStop Color="#FF050D0D" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="58" Height="58" CornerRadius="16" Margin="0,0,14,0"
+                            Background="#26FFC400" BorderBrush="{StaticResource GoldBrush}" BorderThickness="1">
+                        <Image Source="/Assets/app-icon.png" Width="40" Height="40"
+                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,26,0">
+                        <TextBlock x:Name="TitleText" Text="UPDATE REQUIRED" FontSize="23" FontWeight="Bold"
+                                   Foreground="{StaticResource GoldBrush}" FlowDirection="LeftToRight"
+                                   HorizontalAlignment="Left"/>
+                        <TextBlock x:Name="SubTitleText" Text="NITRO TAC 3.1.0 is available" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextBrush}" Margin="0,2,0,3" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SubText" Text="Install the latest version to continue using NITRO TAC."
+                                   Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,9" TextWrapping="Wrap"/>
+                        <WrapPanel Orientation="Horizontal">
+                            <Border Background="#26FFC400" BorderBrush="#66FFC400" BorderThickness="1" CornerRadius="10" Padding="9,3" Margin="0,0,6,0">
+                                <TextBlock x:Name="Badge1" Text="MANDATORY UPDATE" FontSize="10.2" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}"/>
+                            </Border>
+                            <Border Background="#1F10B981" BorderBrush="#5539FF14" BorderThickness="1" CornerRadius="10" Padding="9,3" Margin="0,0,6,0">
+                                <TextBlock x:Name="Badge2" Text="SHA-256 VERIFIED" FontSize="10.2" FontWeight="SemiBold" Foreground="{StaticResource AccentBrightBrush}"/>
+                            </Border>
+                            <Border Background="#1F00D9B5" BorderBrush="#5500D9B5" BorderThickness="1" CornerRadius="10" Padding="9,3">
+                                <TextBlock x:Name="Badge3" Text="OFFICIAL GITHUB RELEASE" FontSize="10.2" FontWeight="SemiBold" Foreground="{StaticResource TealBrush}"/>
+                            </Border>
+                        </WrapPanel>
+                    </StackPanel>
+                    <Button x:Name="LangBtn" Grid.Column="2" Style="{StaticResource SecondaryButtonStyle}" Content="العربية"
+                            ToolTip="Switch language" Padding="11,5" FontSize="11.5" VerticalAlignment="Top"
+                            HorizontalAlignment="Right" Click="OnLanguageClick"/>
+                </Grid>
+            </Border>
+
+            <!-- Body -->
+            <Grid Grid.Row="1" Margin="16,12,16,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="276"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Update summary sidebar -->
+                <Border Grid.Column="0" CornerRadius="14" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="16,16,16,14">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#FF0A241E" Offset="0"/>
+                            <GradientStop Color="#FF061511" Offset="0.55"/>
+                            <GradientStop Color="#FF040F0D" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                        <StackPanel>
+                            <TextBlock x:Name="SummaryTitle" Text="Update summary" FontSize="13" FontWeight="Bold"
+                                       Foreground="{StaticResource AccentBrightBrush}" Margin="0,0,0,10"/>
+
+                            <Border Background="#CC071B17" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                    CornerRadius="10" Padding="12,10" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock x:Name="CurrentLabel" Text="CURRENT" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock x:Name="CurrentVersionText" Text="3.0.1" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextBrush}"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="→" FontSize="16" Foreground="{StaticResource GoldBrush}" VerticalAlignment="Center" Margin="8,10,8,0" FlowDirection="LeftToRight"/>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock x:Name="LatestLabel" Text="NEW" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock x:Name="LatestVersionText" Text="3.1.0" FontSize="17" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <StackPanel x:Name="MetaHost" Margin="0,0,0,10"/>
+
+                            <Border Background="#26FFC400" BorderBrush="#66FFC400" BorderThickness="1" CornerRadius="10" Padding="11,9" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock x:Name="MandatoryTitle" Text="This update is required" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource GoldBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="MandatoryBody" FontSize="11.3" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="SideNote" FontSize="10.8" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="16"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Release notes -->
+                <Border Grid.Column="2" CornerRadius="14" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" Padding="14,12,14,10">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#FF071A16" Offset="0"/>
+                            <GradientStop Color="#FF051210" Offset="0.55"/>
+                            <GradientStop Color="#FF040D0C" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                            <Border Width="3" Height="15" CornerRadius="2" Background="{StaticResource AccentBrightBrush}" Margin="0,1,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="NotesTitle" Text="WHAT'S NEW IN THIS UPDATE" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                        </StackPanel>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0" Focusable="False">
+                            <StackPanel x:Name="NotesHost"/>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Footer -->
+            <Border Grid.Row="2" CornerRadius="0,0,17,17" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0"
+                    Padding="20,11,20,14" Background="#FC050D0D">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,9">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StatusText" Grid.Column="0" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0" LineHeight="17"/>
+                        <StackPanel x:Name="ProgressPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                            <ProgressBar x:Name="DownloadProgress" Width="200" Height="8" Minimum="0" Maximum="100" Value="0"/>
+                            <TextBlock x:Name="ProgressText" Text="0%" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrightBrush}"
+                                       VerticalAlignment="Center" Margin="9,0,0,0" MinWidth="38" FlowDirection="LeftToRight"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ReleasePageBtn" Style="{StaticResource SecondaryButtonStyle}" Content="OPEN RELEASE PAGE"
+                                    MinWidth="130" Padding="13,9" Margin="0,0,9,0" Click="OnOpenReleasePage"/>
+                            <Button x:Name="ExitBtn" Style="{StaticResource DangerButtonStyle}" Content="EXIT NITRO TAC"
+                                    MinWidth="128" Padding="13,9" Click="OnExitClick"/>
+                        </StackPanel>
+                        <Button x:Name="InstallBtn" Grid.Column="1" Style="{StaticResource PrimaryButtonStyle}"
+                                Content="DOWNLOAD &amp; INSTALL UPDATE" MinWidth="224" Padding="18,10" Click="OnInstallClick"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

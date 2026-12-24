@@ -50,29 +50,66 @@ jobs:
           dotnet run --project tests/NitroTac.Tests/NitroTac.Tests.csproj -c Release --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish win-x64
+      - name: Publish self-contained win-x64 payload
         shell: pwsh
         run: |
-          dotnet publish src/NitroTac.App/NitroTac.App.csproj -c Release -r win-x64 --self-contained false -o staging/NitroTac --nologo
+          dotnet publish src/NitroTac.App/NitroTac.App.csproj -c Release -r win-x64 --self-contained true -o staging/installer/NitroTac --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $required = @(
+            "staging/installer/NitroTac/NitroTac.exe",
+            "staging/installer/NitroTac/Assets/app-icon.ico",
+            "staging/installer/NitroTac/Assets/Keymaps/com.tencent.ig.keymap.xml"
+          )
+          foreach ($path in $required) {
+            if (-not (Test-Path $path)) { throw "Published payload is missing $path" }
+          }
+
+      - name: Build EXE installer
+        shell: pwsh
+        run: |
+          function Find-Iscc {
+            $candidates = @(
+              "${env:ProgramFiles}\Inno Setup 7\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($candidate in $candidates) {
+              if ($candidate -and (Test-Path $candidate)) { return $candidate }
+            }
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            Write-Host "Inno Setup 7 not found; downloading the official installer..."
+            $setup = Join-Path $env:RUNNER_TEMP "innosetup-7.1.1-x64.exe"
+            Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe" -OutFile $setup
+            $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "Inno Setup 7 installer failed with exit code $($proc.ExitCode)" }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "Inno Setup 7 compiler (ISCC.exe) was not found." }
+          Write-Host "Using Inno Setup compiler: $iscc"
+          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $version4 = if ($version.Split('.').Count -eq 3) { "$version.0" } else { $version }
+          & $iscc "/DMyAppVersion=$version" "/DMyAppShortVersion=$version" "/DMyAppVersion4=$version4" "installer\NITRO_TAC.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package and checksum
+      - name: Prepare release assets
         shell: pwsh
         run: |
           $version = "$env:GITHUB_REF_NAME".TrimStart('v')
-          $zip = "NITRO-TAC-$version-win-x64.zip"
-          Compress-Archive -Path staging/NitroTac/* -DestinationPath $zip -CompressionLevel Optimal
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$hash  $zip" | Set-Content -Encoding ascii SHA256SUMS.txt
-          Write-Host "SHA256=$hash"
-          @"
-          NITRO TAC $version — Windows x64 release
-
-          - Built automatically from commit $env:GITHUB_SHA on GitHub Actions (windows-latest).
-          - Framework-dependent x64 build: requires the .NET 8 Desktop Runtime.
-          - Verify your download against the attached SHA256SUMS.txt.
-          - The full console test suite passed before packaging.
-          "@ | Set-Content -Encoding utf8 release-notes.md
+          $expectedName = "NITRO_TAC_${version}_Setup.exe"
+          $installer = Get-Item -Path (Join-Path "dist" $expectedName) -ErrorAction SilentlyContinue
+          if (-not $installer) { throw "Installer $expectedName was not produced in dist\" }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Write-Host "Installer=$($installer.Name) SHA256=$hash"
+          $notesPath = "docs/release-notes/v$version.md"
+          if (-not (Test-Path $notesPath)) { throw "Missing detailed release notes: $notesPath" }
+          Copy-Item $notesPath release-notes.md -Force
 
       - name: Create GitHub Release
         shell: pwsh
@@ -80,6 +117,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = "$env:GITHUB_REF_NAME".TrimStart('v')
-          $zip = "NITRO-TAC-$version-win-x64.zip"
-          gh release create "$env:GITHUB_REF_NAME" $zip SHA256SUMS.txt --title "NITRO TAC $version" --notes-file release-notes.md --verify-tag
+          $installer = Get-Item -Path (Join-Path "dist" "NITRO_TAC_${version}_Setup.exe") -ErrorAction SilentlyContinue
+          if (-not $installer) { throw "Installer NITRO_TAC_${version}_Setup.exe was not found for release." }
+          gh release create "$env:GITHUB_REF_NAME" $installer.FullName SHA256SUMS.txt --title "NITRO TAC $version" --notes-file release-notes.md --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

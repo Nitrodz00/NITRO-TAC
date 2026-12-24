@@ -27,6 +27,7 @@ public partial class App : Application
         }
 
         var startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        var skipUpdateCheck = e.Args.Any(a => a.Equals("--skip-update-check", StringComparison.OrdinalIgnoreCase));
         _singleInstanceMutex = new Mutex(true, @"Local\NitroTac_SingleInstance_v1", out var createdNew);
         if (!createdNew)
         {
@@ -64,6 +65,24 @@ public partial class App : Application
         };
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        Task<UpdateCheckResult>? updateCheckTask = null;
+        if (!startInTray && !skipUpdateCheck)
+        {
+            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1, 0));
+            updateCheckTask = UpdateService.CheckForUpdateAsync(currentVersion);
+        }
+
+        if (!startInTray && !State.Settings.QuickStartGuideCompleted)
+        {
+            var quickStart = new GuideQuickStartWindow();
+            if (quickStart.ShowDialog() != true)
+            {
+                Shutdown(0);
+                return;
+            }
+        }
+
         var main = new MainWindow();
         MainWindow = main;
         if (startInTray)
@@ -75,7 +94,38 @@ public partial class App : Application
         else
         {
             main.Show();
+            if (updateCheckTask != null)
+                _ = ShowStartupUpdateAsync(main, updateCheckTask);
         }
+    }
+
+    private async Task ShowStartupUpdateAsync(MainWindow main, Task<UpdateCheckResult> updateTask)
+    {
+        UpdateCheckResult check;
+        try
+        {
+            check = await updateTask;
+        }
+        catch
+        {
+            return;
+        }
+        if (!check.Success || !check.UpdateAvailable || check.Release == null)
+            return;
+
+        try
+        {
+            var update = new UpdateWindow(check.Release)
+            {
+                Owner = main,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            update.ShowDialog();
+        }
+        catch
+        {
+        }
+        Shutdown(0);
     }
 
     protected override void OnExit(ExitEventArgs e)
