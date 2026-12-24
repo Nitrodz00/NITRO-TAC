@@ -59,9 +59,16 @@ try {
     Pass 'Release build succeeded with 0 errors and 0 warnings'
 
     $testOutput = & dotnet run --project tests/NitroTac.Tests/NitroTac.Tests.csproj -c Release --no-build 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable testLines
-    if ($LASTEXITCODE -ne 0) { Fail 'Automated tests exited with a non-zero code' }
+    if ($LASTEXITCODE -ne 0) {
+        $testLines | Where-Object { $_ -match '^\[FAIL\]|^Total:|Exception|Unhandled' } | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+        $testLines | Select-Object -Last 30 | ForEach-Object { Write-Host $_ }
+        Fail 'Automated tests exited with a non-zero code'
+    }
     $totalLine = @($testLines | Where-Object { $_ -match '^Total:\s+(\d+)\s+passed,\s+(\d+)\s+failed\.' }) | Select-Object -Last 1
-    if (-not $totalLine -or $totalLine -notmatch '^Total:\s+(\d+)\s+passed,\s+(\d+)\s+failed\.') { Fail 'Could not read the test summary line' }
+    if (-not $totalLine -or $totalLine -notmatch '^Total:\s+(\d+)\s+passed,\s+(\d+)\s+failed\.') {
+        $testLines | Select-Object -Last 30 | ForEach-Object { Write-Host $_ }
+        Fail 'Could not read the test summary line'
+    }
     $passedCount = [int]$Matches[1]
     $failedCount = [int]$Matches[2]
     if ($failedCount -ne 0 -or $passedCount -le 0) { Fail "Tests failed: $passedCount passed, $failedCount failed" }
