@@ -1860,11 +1860,13 @@ try
         var first = BoostLabService.EnsureUltimatePerformancePlan(out var note1);
         if (first != null)
         {
-            Assert(plans.Any(p => p.Guid.Equals(first, StringComparison.OrdinalIgnoreCase)),
+            var installedAfterEnsure = BoostLabService.ListPowerPlans();
+            Assert(installedAfterEnsure.Any(p => p.Guid.Equals(first, StringComparison.OrdinalIgnoreCase)),
                 "Ultimate plan GUID must come from the installed list");
             var second = BoostLabService.EnsureUltimatePerformancePlan(out _);
             Assert(second == first, "Repeated Ultimate Performance lookup must reuse the same plan and never duplicate it");
             Assert(!string.IsNullOrWhiteSpace(note1), "Ensure must return an explanatory note");
+            plans = BoostLabService.ListPowerPlans();
         }
         else
         {
