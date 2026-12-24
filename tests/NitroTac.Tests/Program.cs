@@ -1828,6 +1828,13 @@ try
         guard.Dispose();
     });
 
+    Check("RestoreMouseState verifies via read-back when current settings already match", () =>
+    {
+        var (currentParams, currentSpeed, _) = MouseAndKeymapService.ReadWindowsMouseState();
+        Assert(MouseAndKeymapService.RestoreMouseState(currentParams, currentSpeed),
+            "RestoreMouseState must report success when the current mouse state already matches the original snapshot");
+    });
+
     Check("WindowSelectionService falls back to Auto when saved profile is unknown", () =>
     {
         var phone = new DeviceProfile();

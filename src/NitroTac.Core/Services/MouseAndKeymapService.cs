@@ -84,23 +84,31 @@ public sealed class MouseAndKeymapService
 
     public static bool RestoreMouseState(int[]? originalParams, int? originalSpeed)
     {
-        var ok = true;
         try
         {
-            if (originalParams is { Length: 3 })
-                ok &= SystemParametersInfo(SPI_SETMOUSE, 0, originalParams, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            var (currentParams, currentSpeed, _) = ReadWindowsMouseState();
+            var targetSpeed = originalSpeed.HasValue ? Math.Clamp(originalSpeed.Value, 1, 20) : (int?)null;
 
-            if (originalSpeed.HasValue)
+            if (originalParams is { Length: 3 } && !currentParams.SequenceEqual(originalParams))
+                SystemParametersInfo(SPI_SETMOUSE, 0, originalParams, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+
+            if (targetSpeed.HasValue && currentSpeed != targetSpeed.Value)
             {
-                var s = Math.Clamp(originalSpeed.Value, 1, 20);
-                ok &= SystemParametersInfo(SPI_SETMOUSESPEED, 0, ref s, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                var s = targetSpeed.Value;
+                SystemParametersInfo(SPI_SETMOUSESPEED, 0, ref s, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
             }
+
+            // SPI_SETMOUSESPEED returns FALSE on some systems even when the value is already active,
+            // so verify the real state via read-back instead of trusting the API return value.
+            var (afterParams, afterSpeed, _) = ReadWindowsMouseState();
+            var paramsOk = originalParams is not { Length: 3 } || afterParams.SequenceEqual(originalParams);
+            var speedOk = !targetSpeed.HasValue || afterSpeed == targetSpeed.Value;
+            return paramsOk && speedOk;
         }
         catch
         {
-            ok = false;
+            return false;
         }
-        return ok;
     }
 
     public const string ActiveKeymapFile = "keymap_active.json";

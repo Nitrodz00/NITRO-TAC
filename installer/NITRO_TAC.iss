@@ -1,12 +1,12 @@
 #define MyAppName "NITRO TAC"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.1.2"
+  #define MyAppVersion "3.1.3"
 #endif
 #ifndef MyAppShortVersion
-  #define MyAppShortVersion "3.1.2"
+  #define MyAppShortVersion "3.1.3"
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "3.1.2.0"
+  #define MyAppVersion4 "3.1.3.0"
 #endif
 #ifndef MyPrivilegesRequired
   #define MyPrivilegesRequired "admin"
