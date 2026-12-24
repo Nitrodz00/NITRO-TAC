@@ -1,0 +1,92 @@
+<UserControl x:Class="NitroTac.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Text="Health &amp; Setup" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Text="Guide, desktop shortcuts, language, while-you-play app modes (all FREE), and GameLoop startup management." Style="{StaticResource PageDescStyle}"/>
+
+        <!-- Top 3-column setup cards -->
+        <UniformGrid Columns="3" Margin="0,0,0,14">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                <StackPanel>
+                    <TextBlock x:Name="GuideTitle" Text="Quick start guide" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="GuideDesc" Text="Learn where every setting lives and how Session Guard protects your PC." Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <Button x:Name="GuideBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open guide" HorizontalAlignment="Left" Click="OnOpenGuide"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                <StackPanel>
+                    <TextBlock x:Name="ShortcutTitle" Text="Desktop game shortcut" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="ShortcutDesc" Text="Creates a PUBG MOBILE Desktop shortcut that launches the game directly (skips GameLoop Market UI) with the real game icon." Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                    <CheckBox x:Name="ShortcutsCheck" Content="Create PUBG MOBILE shortcut on Desktop" Click="OnCreateShortcuts"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="LangTitle" Text="Display language" Style="{StaticResource SectionTitleStyle}"/>
+                    <ComboBox x:Name="LangCombo" Margin="0,4,0,10" SelectionChanged="OnLangChanged">
+                        <ComboBoxItem Content="English (LTR)" Tag="en"/>
+                        <ComboBoxItem Content="العربية (RTL)" Tag="ar"/>
+                    </ComboBox>
+                    <CheckBox x:Name="TrayOnCloseCheck" Content="Keep in system tray on X (double-click tray icon to reopen)"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- While You Play — ALL FREE (no Pro locks!) -->
+        <TextBlock Text="While you play (All FREE)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}" Margin="2,0,0,8"/>
+        <UniformGrid Columns="3" Margin="0,0,0,14">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                <StackPanel>
+                    <TextBlock Text="OBS Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <CheckBox x:Name="ObsModeCheck" Content="Keep game first while OBS streams"/>
+                    <TextBlock Text="Holds OBS at Normal priority during active Session Guard." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                <StackPanel>
+                    <TextBlock Text="Discord Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <CheckBox x:Name="DiscordModeCheck" Content="Keep game first while Discord runs"/>
+                    <TextBlock Text="Caps Discord background priority without muting voice." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Google Chrome Mode" FontWeight="SemiBold" FontSize="14.5"/>
+                    <CheckBox x:Name="ChromeModeCheck" Content="Keep game first while Chrome runs"/>
+                    <TextBlock Text="Prevents browser tabs from spiking emulator frame times." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- GameLoop installation & Windows startup -->
+        <UniformGrid Columns="2" Margin="0,0,0,14">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                <StackPanel>
+                    <TextBlock x:Name="GlInstallTitle" Text="GameLoop installation" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBox x:Name="PathBox" Margin="0,0,0,10"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="LocateGlBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Locate GameLoop.exe" Margin="0,0,8,0" Click="OnBrowsePath"/>
+                        <Button x:Name="RefreshGlBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Refresh detection" Click="OnRefreshDetect"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="StartupTitle" Text="GameLoop Windows startup" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="StartupDesc" Text="Prevent GameLoop from launching automatically when Windows boots." Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <CheckBox x:Name="BlockAutoStartCheck" Content="Block GameLoop auto-start" Click="OnBlockAutoStart"/>
+                    <CheckBox x:Name="AutoBackupCheck" Content="Auto-backup before applying changes"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="SaveBtn" Style="{StaticResource PrimaryButtonStyle}" Content="Save settings" Margin="0,0,10,0" Click="OnSave"/>
+            <Button x:Name="OpenDataBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open App Data Folder" Click="OnOpenData"/>
+        </StackPanel>
+        <TextBlock x:Name="StatusText" Margin="4,10,0,0" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+    </StackPanel>
+</UserControl>

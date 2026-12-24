@@ -1,0 +1,99 @@
+<UserControl x:Class="NitroTac.App.Views.BoostLabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Text="Boost Lab" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Text="Low input delay tuning, session guard auto-restore, CPU affinity ranges, and safe cache cleanup." Style="{StaticResource PageDescStyle}"/>
+
+        <!-- Low Input Delay hero card -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="LowDelayTitle" Text="Low Input Delay" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="LowDelayDesc" Text="1080p · Smooth render detail · 120 FPS emulator cap · Above Normal priority · High-performance GPU preference"
+                           Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,12" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="LowDelayBtn" Style="{StaticResource PrimaryButtonStyle}" Content="Use Low Input Delay profile" Margin="0,0,8,0" Click="OnLowInputDelay"/>
+                    <Button x:Name="CheckWinBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Check Windows settings" Click="OnOpenWinSettings"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Frame stability & stutter diagnostics -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="StabilityTitle" Text="FRAME STABILITY &amp; STUTTER DIAGNOSTICS" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="StabilityDesc" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                           Text="Priority, CPU affinity, EcoQoS anti-throttling, power plan and OBS-friendly tuning are applied from this Boost Lab (never duplicated in Display → Engine). Analyze inspects likely stutter causes read-only."/>
+                <WrapPanel Margin="0,0,0,10">
+                    <Button x:Name="AnalyzeBtn" Style="{StaticResource PrimaryButtonStyle}" Content="Analyze frame stability" Margin="0,0,8,6" Click="OnAnalyzeStability"/>
+                    <Button x:Name="OpenGameModeBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Windows Game Mode" Margin="0,0,8,6" Click="OnOpenWinSettings"/>
+                    <Button x:Name="OpenSetupModesBtn" Style="{StaticResource SecondaryButtonStyle}" Content="OBS / Discord / Chrome modes" Margin="0,0,8,6" Click="OnOpenSetupModes"/>
+                    <Button x:Name="OpenSecurityBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open Windows Security (read-only)" Margin="0,0,0,6" Click="OnOpenSecurity"/>
+                </WrapPanel>
+                <TextBlock x:Name="StabilityReportText" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextBrush}"
+                           TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <TextBlock x:Name="StabilityLimitsText" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap"
+                           Text="Honest limits: NITRO TAC never disables Windows Security / Defender, never adds antivirus exclusions, never injects into games, and does not install kernel drivers — CPU/GPU temperatures and per-game frame times are not read. Confirm stutter changes in-game."/>
+            </StackPanel>
+        </Border>
+
+        <!-- Windows session tuning card -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="SessionTitle" Text="Windows session tuning" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="SessionDesc" Text="Session Guard automatically restores temporary changes when stopped or closed."
+                           Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,8"/>
+
+                <CheckBox x:Name="ApplySessionCheck" Content="Apply engine session settings with optimization"/>
+                <CheckBox x:Name="PreventThrottleCheck" Content="Prevent engine power throttling (High Performance plan)"/>
+                <TextBlock x:Name="PowerPlanModeLabel" Text="Session power plan" Style="{StaticResource MutedLabelStyle}" Margin="0,10,0,4"/>
+                <ComboBox x:Name="PowerPlanCombo" Width="360" HorizontalAlignment="Left" Margin="0,0,0,4" SelectionChanged="OnSessionToggleChanged"/>
+                <TextBlock x:Name="PowerPlanModeHint" Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="Ultimate Performance is detected once and reused; NITRO TAC never creates duplicate power plans. The original plan is restored when Session Guard stops."/>
+                <CheckBox x:Name="MouseFixCheck" Content="Disable Windows mouse acceleration during session"/>
+                <Button x:Name="FirewallBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open Windows Firewall settings" HorizontalAlignment="Left" Margin="0,8,0,0" Click="OnOpenFirewallSettings"/>
+                <TextBlock x:Name="FirewallStatus" Text="Firewall protection: checking..." Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+
+                <TextBlock x:Name="PriorityLabel" Text="Engine priority" Style="{StaticResource MutedLabelStyle}" Margin="0,10,0,4"/>
+                <ComboBox x:Name="PriorityCombo" Margin="0,0,0,10" SelectionChanged="OnSessionToggleChanged">
+                    <ComboBoxItem Content="Above Normal"/>
+                    <ComboBoxItem Content="High"/>
+                    <ComboBoxItem Content="Normal"/>
+                </ComboBox>
+
+                <TextBlock x:Name="CpusLabel" Text="Logical CPUs (optional — e.g. 0-3, 6)" Style="{StaticResource MutedLabelStyle}"/>
+                <TextBox x:Name="CpuSpecBox" Margin="0,0,0,12" LostFocus="OnSessionToggleChanged"/>
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button x:Name="StartBtn" Style="{StaticResource PrimaryButtonStyle}" Content="Tune running engines" Margin="0,0,8,0" Click="OnStartGuard"/>
+                    <Button x:Name="StopBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Restore session settings" Click="OnStopGuard"/>
+                </StackPanel>
+
+                <TextBlock x:Name="GuardStateText" FontSize="12" Foreground="{StaticResource AccentBrightBrush}" Margin="0,0,0,6"/>
+                <CheckBox x:Name="SignInAutostartCheck" Content="Start the session guard at Windows sign-in" Click="OnSignInAutostartToggle"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Cache cleaner -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="ScanBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Scan cache" Margin="0,0,8,0" Click="OnScanCache"/>
+                    <Button x:Name="CleanBtn" Style="{StaticResource DangerButtonStyle}" Content="Clean cache" Click="OnCleanCache"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock x:Name="CacheTitle" Text="GameLoop Shader / Temp Cache" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,3"/>
+                    <TextBlock x:Name="CacheStatus" Foreground="{StaticResource TextMutedBrush}" Text="Click Scan cache to inspect temporary files."/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <TextBlock x:Name="LogTitle" Text="Session Guard Log" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBox x:Name="LogBox" Height="130" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                         FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

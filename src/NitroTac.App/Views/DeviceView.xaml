@@ -1,0 +1,119 @@
+<UserControl x:Class="NitroTac.App.Views.DeviceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Text="Device" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Text="Choose a certified Android device model with real documented specs, or enter a custom device." Style="{StaticResource PageDescStyle}"/>
+
+        <!-- Current Device Hero Card -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <DockPanel>
+                <Border DockPanel.Dock="Right" Background="{StaticResource SurfaceElevatedBrush}"
+                        BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1"
+                        CornerRadius="12" Padding="12,5" VerticalAlignment="Top">
+                    <TextBlock x:Name="GlStatusPill" Text="GameLoop ready" FontSize="11.5" Foreground="{StaticResource AccentBrightBrush}"/>
+                </Border>
+                <StackPanel>
+                    <TextBlock x:Name="CurrentLabel" Text="CURRENT DEVICE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                    <TextBlock x:Name="CurrentDeviceTitle" Text="REDMAGIC 9 Pro" FontSize="22" FontWeight="Bold" Margin="0,2,0,2"/>
+                    <TextBlock x:Name="CurrentDeviceMeta" Text="nubia · NX769J · Board pineapple" Foreground="{StaticResource TextMutedBrush}" FontSize="12.5"/>
+                    <TextBlock x:Name="CurrentDeviceSpec" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="CurrentAllocationText" Foreground="{StaticResource TealBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Selected / staged device -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="ChooseTitle" Text="SELECTED DEVICE" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="SelectedDeviceNote" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <Border Background="#071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock x:Name="SelectedName" FontSize="16" FontWeight="Bold"/>
+                        <TextBlock x:Name="SelectedMeta" Foreground="{StaticResource AccentBrightBrush}" FontSize="12" Margin="0,2,0,0"/>
+                        <TextBlock x:Name="SelectedSpec" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="SelectedAllocation" Foreground="{StaticResource TealBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="AllocationMovedNote" Foreground="{StaticResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <TextBlock x:Name="WarningText" FontSize="12" Foreground="{StaticResource WarningBrush}" Margin="0,0,0,12" TextWrapping="Wrap"/>
+
+                <DockPanel>
+                    <Button x:Name="ApplyBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryButtonStyle}" Content="Apply device" Click="OnApply"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="RefreshBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Refresh current device" Margin="0,0,8,0" Click="OnRefresh"/>
+                        <Button x:Name="UndoBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Undo last change" Click="OnUndo"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Certified device models -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="CertifiedTitle" Text="CERTIFIED DEVICE MODELS" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="CertifiedNote" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                           Text="Model numbers, board names, chipsets and physical specs below are publicly documented values. Use a certified model as-is, or copy its values into a custom device when your regional variant differs."/>
+                <StackPanel x:Name="PresetHost"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Custom device entry -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="CustomTitle" Text="ADD A CUSTOM DEVICE" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="CustomNote" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                           Text="Enter the exact identifiers your device reports (for example from its build.prop): ro.product.manufacturer, ro.product.model, ro.product.board. Custom profiles are saved locally and can be re-used or deleted."/>
+                <UniformGrid Columns="2" Margin="0,0,0,8">
+                    <StackPanel Margin="0,0,10,8">
+                        <TextBlock x:Name="CustomManufacturerLabel" Text="Manufacturer *" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomManufacturerBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,8">
+                        <TextBlock x:Name="CustomModelLabel" Text="Model *" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomModelBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,8">
+                        <TextBlock x:Name="CustomBoardLabel" Text="Board *" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomBoardBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,8">
+                        <TextBlock x:Name="CustomNameLabel" Text="Display name (optional)" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomNameBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,8">
+                        <TextBlock x:Name="CustomChipsetLabel" Text="Chipset (optional)" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomChipsetBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Margin="0,0,0,8">
+                        <TextBlock x:Name="CustomSpecLabel" Text="Spec note (optional)" Style="{StaticResource MutedLabelStyle}"/>
+                        <TextBox x:Name="CustomSpecBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </UniformGrid>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="SaveCustomBtn" Style="{StaticResource PrimaryButtonStyle}" Content="Save custom device" Click="OnSaveCustom"/>
+                    <TextBlock x:Name="CustomStatusText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+                </StackPanel>
+
+                <TextBlock x:Name="SavedCustomTitle" Text="SAVED CUSTOM DEVICES" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TealBrush}" Margin="0,14,0,6"/>
+                <TextBlock x:Name="SavedCustomEmpty" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <StackPanel x:Name="CustomHost"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Host Hardware Card with real Windows Settings shortcuts -->
+        <Border Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <TextBlock x:Name="HostHwTitle" Text="Host hardware" Style="{StaticResource SectionTitleStyle}"/>
+                <TextBlock x:Name="HostHardwareText" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,12"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="WinGpuBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Windows graphics preferences" Margin="0,0,8,0" Click="OnOpenGpuPrefs"/>
+                    <Button x:Name="WinDispBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Windows display settings" Click="OnOpenDisplaySettings"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="StatusText" Margin="4,10,0,0" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+    </StackPanel>
+</UserControl>

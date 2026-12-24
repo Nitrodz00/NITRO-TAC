@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+using NitroTac.Core.Services;
+
+namespace NitroTac.App.Views;
+
+public partial class SettingsView : UserControl
+{
+    private bool _init = true;
+
+    public SettingsView()
+    {
+        InitializeComponent();
+        var state = App.State;
+        var isAr = state.L.IsRtl;
+
+        TitleText.Text = isAr ? "الإعداد والصحة" : "Health & Setup";
+        DescText.Text = isAr
+            ? "دليل البدء السريع، اختصارات سطح المكتب، اللغة، أوضاع أثناء اللعب (كلها مجانية)، وإدارة إقلاع GameLoop."
+            : "Guide, desktop shortcuts, language, while-you-play app modes (all FREE), and GameLoop startup management.";
+        GuideTitle.Text = isAr ? "دليل البدء السريع" : "Quick start guide";
+        GuideDesc.Text = isAr ? "تعرّف على أماكن الإعدادات وكيف يحمي حارس الجلسة جهازك." : "Learn where every setting lives and how Session Guard protects your PC.";
+        GuideBtn.Content = isAr ? "فتح الدليل" : "Open guide";
+        ShortcutTitle.Text = isAr ? "اختصار اللعبة على سطح المكتب" : "Desktop game shortcut";
+        ShortcutDesc.Text = isAr
+            ? "ينشئ اختصار PUBG MOBILE على سطح المكتب يفتح اللعبة مباشرة بدون المرور بواجهة متجر GameLoop، وبأيقونة اللعبة الأصلية."
+            : "Creates a PUBG MOBILE Desktop shortcut that launches the game directly (skips GameLoop Market UI) with the real game icon.";
+        ShortcutsCheck.Content = isAr ? "إنشاء اختصار PUBG MOBILE على سطح المكتب" : "Create PUBG MOBILE shortcut on Desktop";
+        LangTitle.Text = isAr ? "لغة الواجهة" : "Display language";
+        TrayOnCloseCheck.Content = isAr
+            ? "إبقاء الأداة في علبة النظام عند الضغط على X (نقر مزدوج على الأيقونة للاستعادة)"
+            : "Keep in system tray on X (double-click tray icon to reopen)";
+        ObsModeCheck.Content = isAr ? "أولوية اللعبة أثناء تشغيل OBS" : "Keep game first while OBS streams";
+        DiscordModeCheck.Content = isAr ? "أولوية اللعبة أثناء تشغيل Discord" : "Keep game first while Discord runs";
+        ChromeModeCheck.Content = isAr ? "أولوية اللعبة أثناء تشغيل Chrome" : "Keep game first while Chrome runs";
+        BlockAutoStartCheck.Content = isAr ? "منع تشغيل GameLoop تلقائياً" : "Block GameLoop auto-start";
+        AutoBackupCheck.Content = isAr ? "نسخ احتياطي تلقائي قبل التطبيق" : "Auto-backup before applying changes";
+        GlInstallTitle.Text = state.L["Settings.GlInstall"];
+        LocateGlBtn.Content = state.L["Settings.LocateGl"];
+        RefreshGlBtn.Content = state.L["Settings.RefreshGl"];
+        StartupTitle.Text = state.L["Settings.StartupTitle"];
+        StartupDesc.Text = isAr ? "منع إقلاع GameLoop تلقائياً عند تشغيل Windows." : "Prevent GameLoop from launching automatically when Windows boots.";
+        SaveBtn.Content = state.L["Settings.Save"];
+        OpenDataBtn.Content = state.L["Settings.OpenData"];
+
+        LangCombo.SelectedIndex = state.Settings.Language == "ar" ? 1 : 0;
+        AutoBackupCheck.IsChecked = state.Settings.AutoBackupBeforeApply;
+        TrayOnCloseCheck.IsChecked = state.Settings.MinimizeToTrayOnClose;
+        ObsModeCheck.IsChecked = state.Settings.ObsFriendlyMode;
+        DiscordModeCheck.IsChecked = state.Settings.DiscordFriendlyMode;
+        ChromeModeCheck.IsChecked = state.Settings.ChromeFriendlyMode;
+        BlockAutoStartCheck.IsChecked = state.Settings.BlockGameLoopAutoStart;
+        ShortcutsCheck.IsChecked = state.Settings.DesktopShortcutsEnabled;
+        PathBox.Text = state.Settings.GameLoopInstallPathOverride ?? state.InstallInfo.RootPath ?? string.Empty;
+        _init = false;
+    }
+
+    private void OnLangChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_init) return;
+        var next = (LangCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "en";
+        if (App.State.Settings.Language == next) return;
+        App.State.Settings.Language = next;
+        App.State.SaveSettings();
+    }
+
+    private void OnOpenGuide(object sender, RoutedEventArgs e)
+    {
+        var win = new GuideWindow { Owner = Window.GetWindow(this) };
+        win.ShowDialog();
+    }
+
+    private void OnCreateShortcuts(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        var isAr = state.L.IsRtl;
+        var enabled = ShortcutsCheck.IsChecked == true;
+        string msg;
+        if (enabled)
+        {
+            if (!state.InstallInfo.Detected)
+            {
+                state.Settings.GameLoopInstallPathOverride = string.IsNullOrWhiteSpace(PathBox.Text) ? null : PathBox.Text.Trim();
+                state.RefreshInstallInfo();
+            }
+            var install = state.InstallInfo;
+            var target = PresetCatalog.GameTargets[0];
+            var launcherExe = install.LauncherExe;
+            if (!install.Detected || string.IsNullOrWhiteSpace(launcherExe) || !File.Exists(launcherExe))
+            {
+                ShortcutsCheck.IsChecked = false;
+                state.Settings.DesktopShortcutsEnabled = false;
+                msg = isAr
+                    ? "لم يتم العثور على GameLoopLauncher.exe — حدّد مجلد GameLoop أولاً من بطاقة تثبيت GameLoop."
+                    : "GameLoopLauncher.exe was not found — locate your GameLoop folder in the installation card first.";
+                StatusText.Text = msg;
+                state.NotifyStatus(msg);
+                return;
+            }
+
+            var args = GameLoopDetector.DirectLaunchArgsFor(target, install);
+            var icon = GameLoopDetector.GetGameIconPath(target.PackageName);
+            var (ok, m) = SystemIntegrationService.CreateDesktopShortcut(
+                "PUBG MOBILE",
+                launcherExe,
+                args,
+                icon,
+                "Launch PUBG Mobile directly via GameLoop (no market UI)");
+            if (!ok)
+            {
+                ShortcutsCheck.IsChecked = false;
+                state.Settings.DesktopShortcutsEnabled = false;
+                msg = m;
+            }
+            else
+            {
+                msg = isAr
+                    ? "تم إنشاء اختصار PUBG MOBILE على سطح المكتب — يفتح اللعبة مباشرة بدون فتح متجر GameLoop."
+                    : "Created PUBG MOBILE Desktop shortcut — launches the game directly without opening GameLoop Market.";
+            }
+        }
+        else
+        {
+            var removed = SystemIntegrationService.RemoveDesktopShortcut("PUBG MOBILE");
+            SystemIntegrationService.RemoveDesktopShortcut("NITRO TAC");
+            msg = isAr
+                ? (removed ? "تم حذف اختصار PUBG MOBILE من سطح المكتب." : "لا يوجد اختصار PUBG MOBILE على سطح المكتب.")
+                : (removed ? "PUBG MOBILE Desktop shortcut removed." : "No PUBG MOBILE shortcut was found on the Desktop.");
+        }
+        state.Settings.DesktopShortcutsEnabled = ShortcutsCheck.IsChecked == true;
+        state.Store.Save("settings.json", state.Settings);
+        StatusText.Text = msg;
+        state.NotifyStatus(msg);
+    }
+
+    private void OnBlockAutoStart(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        var isAr = state.L.IsRtl;
+        var block = BlockAutoStartCheck.IsChecked == true;
+        var (ok, msg) = SystemIntegrationService.SetGameLoopAutoStartBlocked(block);
+        if (!ok) BlockAutoStartCheck.IsChecked = !block;
+        state.Settings.BlockGameLoopAutoStart = ok && block;
+        state.Store.Save("settings.json", state.Settings);
+        StatusText.Text = msg;
+        state.NotifyStatus(isAr && !ok ? "تعذر تعديل إقلاع GameLoop التلقائي." : msg);
+    }
+
+    private void OnBrowsePath(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "Select GameLoop installation folder" };
+        if (dlg.ShowDialog() == true) PathBox.Text = dlg.FolderName;
+    }
+
+    private void OnRefreshDetect(object sender, RoutedEventArgs e)
+    {
+        var raw = PathBox.Text?.Trim();
+        var usable = string.IsNullOrWhiteSpace(raw) || GameLoopDetector.IsUsableOverride(raw);
+        App.State.Settings.GameLoopInstallPathOverride = usable && !string.IsNullOrWhiteSpace(raw) ? raw : null;
+        App.State.RefreshInstallInfo();
+        PathBox.Text = App.State.Settings.GameLoopInstallPathOverride ?? App.State.InstallInfo.RootPath ?? string.Empty;
+        StatusText.Text = App.State.InstallInfo.Detected
+            ? $"Detected: {App.State.InstallInfo.RootPath}"
+            : "GameLoop not detected (preview mode active).";
+    }
+
+    private void OnSave(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        state.Settings.Language = (LangCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "en";
+        state.Settings.AutoBackupBeforeApply = AutoBackupCheck.IsChecked == true;
+        state.Settings.MinimizeToTrayOnClose = TrayOnCloseCheck.IsChecked == true;
+        state.Settings.ObsFriendlyMode = ObsModeCheck.IsChecked == true;
+        state.Settings.DiscordFriendlyMode = DiscordModeCheck.IsChecked == true;
+        state.Settings.ChromeFriendlyMode = ChromeModeCheck.IsChecked == true;
+        state.Settings.BlockGameLoopAutoStart = BlockAutoStartCheck.IsChecked == true;
+        state.Settings.DesktopShortcutsEnabled = ShortcutsCheck.IsChecked == true;
+        var rawPath = PathBox.Text?.Trim();
+        var usablePath = !string.IsNullOrWhiteSpace(rawPath) && GameLoopDetector.IsUsableOverride(rawPath);
+        state.Settings.GameLoopInstallPathOverride = usablePath ? rawPath : null;
+        state.SaveSettings();
+        PathBox.Text = state.Settings.GameLoopInstallPathOverride ?? state.InstallInfo.RootPath ?? string.Empty;
+        StatusText.Text = state.L.IsRtl ? "تم حفظ جميع الإعدادات بنجاح." : "All settings saved cleanly.";
+    }
+
+    private void OnOpenData(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", App.State.Store.BaseDirectory) { UseShellExecute = true }); }
+        catch { }
+    }
+}

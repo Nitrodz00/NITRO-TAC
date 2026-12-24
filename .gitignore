@@ -1,0 +1,18 @@
+# Build outputs
+bin/
+obj/
+dist/
+staging/
+legacy-benchmark/build/
+
+# Visual Studio / IDE
+.vs/
+*.user
+*.suo
+*.cache
+
+# Test and OS artifacts
+TestResults/
+*.log
+Thumbs.db
+.DS_Store

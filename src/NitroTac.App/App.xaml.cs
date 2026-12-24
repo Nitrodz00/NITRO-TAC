@@ -1,0 +1,97 @@
+﻿using System.IO;
+using System.Windows;
+using NitroTac.App.ViewModels;
+using NitroTac.App.Views;
+using NitroTac.Core.Services;
+
+namespace NitroTac.App;
+
+public partial class App : Application
+{
+    public static AppContextState State { get; private set; } = null!;
+    private Mutex? _singleInstanceMutex;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // Elevated helper mode for "Close GameLoop": runs silently inside NitroTac.exe (WinExe),
+        // so Windows shows only the UAC prompt and never a PowerShell/console window.
+        if (e.Args.Any(a => a.Equals(SystemIntegrationService.ElevatedCleanupArg, StringComparison.OrdinalIgnoreCase)))
+        {
+            var ok = false;
+            try { ok = SystemIntegrationService.RunElevatedCleanupWorker(); }
+            catch { }
+            Shutdown(ok ? 0 : 1);
+            return;
+        }
+
+        var startInTray = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        _singleInstanceMutex = new Mutex(true, @"Local\NitroTac_SingleInstance_v1", out var createdNew);
+        if (!createdNew)
+        {
+            if (!startInTray)
+            {
+                var rtl = State?.L.IsRtl == true;
+                MessageBox.Show(
+                    rtl ? "NITRO TAC يعمل بالفعل — استخدم النافذة أو أيقونة النظام الموجودة."
+                        : "NITRO TAC is already running — use the existing window or tray icon.",
+                    "NITRO TAC", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            Shutdown(0);
+            return;
+        }
+
+        State = new AppContextState();
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            try
+            {
+                var logPath = State?.Store.GetPath("error.log")
+                    ?? Path.Combine(Path.GetTempPath(), "nitro_tac_error.log");
+                File.AppendAllText(logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {args.Exception}\n{new string('-', 60)}\n");
+            }
+            catch { }
+
+            var rtl = State?.L.IsRtl == true;
+            var message = rtl
+                ? $"تمت معالجة خطأ غير متوقع بأمان:\n{args.Exception.Message}\n\nتم حفظ التفاصيل في %APPDATA%\\NITRO_TAC\\error.log"
+                : $"Unexpected error handled safely:\n{args.Exception.Message}\n\nDetails saved to %APPDATA%\\NITRO_TAC\\error.log";
+            MessageBox.Show(message, "NITRO TAC", MessageBoxButton.OK, MessageBoxImage.Warning);
+            args.Handled = true;
+        };
+
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var main = new MainWindow();
+        MainWindow = main;
+        if (startInTray)
+        {
+            main.HideToTrayOnStartup();
+            if (State.Settings.StartGuardAtSignIn)
+                State.StartSessionGuardFromSettings();
+        }
+        else
+        {
+            main.Show();
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try
+        {
+            State?.Dispose();
+        }
+        catch { }
+        try
+        {
+            _singleInstanceMutex?.ReleaseMutex();
+        }
+        catch { }
+        _singleInstanceMutex?.Dispose();
+        _singleInstanceMutex = null;
+        base.OnExit(e);
+    }
+}

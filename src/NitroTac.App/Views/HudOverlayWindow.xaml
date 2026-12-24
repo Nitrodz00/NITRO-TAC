@@ -1,0 +1,43 @@
+<Window x:Class="NitroTac.App.Views.HudOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="NITRO TAC HUD"
+        Width="290" SizeToContent="Height"
+        Left="24" Top="24"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        MouseLeftButtonDown="OnDragMove">
+    <Border x:Name="RootBorder" Background="#D9050D0D" BorderBrush="{StaticResource AccentBrush}"
+            BorderThickness="1" CornerRadius="10" Padding="12,9" Effect="{StaticResource NeonGlowEffect}">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="PinBtn" DockPanel.Dock="Right" Style="{StaticResource TitleCloseBtnStyle}" Width="22" Height="20" FontSize="10" Content="📍" Click="OnPinToggle" Margin="0,0,4,0" ToolTip="Pin / unpin over other windows"/>
+                    <Button Style="{StaticResource TitleCloseBtnStyle}" Width="22" Height="20" FontSize="10" Content="✕" Click="OnCloseOverlay"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrightBrush}" Margin="0,0,6,0"/>
+                    <TextBlock Text="NITRO TAC HUD" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                </StackPanel>
+            </DockPanel>
+            <UniformGrid Columns="3">
+                <StackPanel>
+                    <TextBlock Text="CPU" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}"/>
+                    <TextBlock x:Name="CpuText" Text="0%" FontSize="14" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="RAM" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}"/>
+                    <TextBlock x:Name="RamText" Text="0 GB" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TealBrush}"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="GUARD" FontSize="9.5" Foreground="{StaticResource TextMutedBrush}"/>
+                    <TextBlock x:Name="GuardText" Text="IDLE" FontSize="12" FontWeight="Bold" Foreground="{StaticResource GoldBrush}"/>
+                </StackPanel>
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</Window>

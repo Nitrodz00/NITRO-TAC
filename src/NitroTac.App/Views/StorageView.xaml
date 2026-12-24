@@ -1,0 +1,56 @@
+<UserControl x:Class="NitroTac.App.Views.StorageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Style="{StaticResource PageDescStyle}"/>
+
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+            <StackPanel>
+                <TextBlock x:Name="NameLabel" Style="{StaticResource MutedLabelStyle}"/>
+                <TextBox x:Name="NameBox" Text="PUBG_Resources_Backup" Margin="0,0,0,10"/>
+
+                <TextBlock x:Name="SourceLabel" Style="{StaticResource MutedLabelStyle}"/>
+                <DockPanel Margin="0,0,0,10">
+                    <Button x:Name="BrowseSourceBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="OnBrowseSource"/>
+                    <TextBox x:Name="SourceBox"/>
+                </DockPanel>
+
+                <TextBlock x:Name="DestLabel" Style="{StaticResource MutedLabelStyle}"/>
+                <DockPanel Margin="0,0,0,12">
+                    <Button x:Name="BrowseDestBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="OnBrowseDest"/>
+                    <TextBox x:Name="DestBox"/>
+                </DockPanel>
+
+                <ProgressBar x:Name="BackupProgress" Maximum="100" Value="0" Margin="0,0,0,10"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="CreateBtn" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="OnCreateBackup"/>
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button x:Name="ImportBtn" Style="{StaticResource TealButtonStyle}" Margin="0,0,8,0" Click="OnFastImport"/>
+                    <Button x:Name="VerifyBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="OnVerify"/>
+                    <Button x:Name="DeleteBtn" Style="{StaticResource DangerButtonStyle}" Click="OnDelete"/>
+                </StackPanel>
+
+                <ListView x:Name="BackupsList" Height="230" Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
+                          BorderBrush="{StaticResource BorderBrush}">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="Name" DisplayMemberBinding="{Binding Name}" Width="190"/>
+                            <GridViewColumn Header="Files" DisplayMemberBinding="{Binding FileCount}" Width="70"/>
+                            <GridViewColumn Header="Size" DisplayMemberBinding="{Binding TotalSizeFormatted}" Width="90"/>
+                            <GridViewColumn Header="Created" DisplayMemberBinding="{Binding CreatedAt, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="140"/>
+                            <GridViewColumn Header="Backup Path" DisplayMemberBinding="{Binding BackupPath}" Width="330"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

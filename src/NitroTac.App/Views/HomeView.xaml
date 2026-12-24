@@ -1,0 +1,179 @@
+<UserControl x:Class="NitroTac.App.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:NitroTac.App.Controls">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Style="{StaticResource PageDescStyle}"/>
+
+        <!-- Atmospheric Hero Banner with Animated Neon-Green HUD Rings & Streaks -->
+        <Border CornerRadius="12" Height="114" Margin="0,0,0,14" ClipToBounds="True"
+                BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1">
+            <Grid>
+                <Image Source="/Assets/hero-banner.png" Stretch="UniformToFill"/>
+
+                <!-- Animated rotating neon-green HUD rings & sweeping streaks on the right -->
+                <Canvas HorizontalAlignment="Right" Width="320" Height="114" IsHitTestVisible="False">
+                    <!-- Outer rotating neon arc -->
+                    <Path Stroke="{StaticResource AccentBrightBrush}" StrokeThickness="2.4" Opacity="0.85"
+                          Data="M 190 14 A 65 65 0 0 1 285 68" RenderTransformOrigin="0.5,0.5">
+                        <Path.RenderTransform>
+                            <RotateTransform x:Name="OuterArcSpin" CenterX="222" CenterY="76"/>
+                        </Path.RenderTransform>
+                    </Path>
+                    <!-- Inner counter-rotating cyan-green ring -->
+                    <Path Stroke="{StaticResource TealBrush}" StrokeThickness="1.8" Opacity="0.75"
+                          Data="M 176 76 A 46 46 0 1 1 258 104" RenderTransformOrigin="0.5,0.5">
+                        <Path.RenderTransform>
+                            <RotateTransform x:Name="InnerArcSpin" CenterX="222" CenterY="76"/>
+                        </Path.RenderTransform>
+                    </Path>
+                    <!-- Sweeping neon green laser streaks -->
+                    <Line x:Name="LaserStreak1" X1="40" Y1="114" X2="155" Y2="0"
+                          Stroke="{StaticResource AccentBrightBrush}" StrokeThickness="2" Opacity="0.65">
+                        <Line.RenderTransform>
+                            <TranslateTransform x:Name="StreakSlide1" X="0"/>
+                        </Line.RenderTransform>
+                    </Line>
+                    <Line x:Name="LaserStreak2" X1="85" Y1="114" X2="200" Y2="0"
+                          Stroke="{StaticResource TealBrush}" StrokeThickness="1.5" Opacity="0.5">
+                        <Line.RenderTransform>
+                            <TranslateTransform x:Name="StreakSlide2" X="0"/>
+                        </Line.RenderTransform>
+                    </Line>
+                    <Canvas.Triggers>
+                        <EventTrigger RoutedEvent="Loaded">
+                            <BeginStoryboard>
+                                <Storyboard RepeatBehavior="Forever">
+                                    <DoubleAnimation Storyboard.TargetName="OuterArcSpin" Storyboard.TargetProperty="Angle"
+                                                     From="0" To="360" Duration="0:0:9"/>
+                                    <DoubleAnimation Storyboard.TargetName="InnerArcSpin" Storyboard.TargetProperty="Angle"
+                                                     From="360" To="0" Duration="0:0:12"/>
+                                    <DoubleAnimation Storyboard.TargetName="StreakSlide1" Storyboard.TargetProperty="X"
+                                                     From="-45" To="90" Duration="0:0:3.2" AutoReverse="True">
+                                        <DoubleAnimation.EasingFunction>
+                                            <SineEase EasingMode="EaseInOut"/>
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetName="StreakSlide2" Storyboard.TargetProperty="X"
+                                                     From="55" To="-55" Duration="0:0:4.0" AutoReverse="True">
+                                        <DoubleAnimation.EasingFunction>
+                                            <SineEase EasingMode="EaseInOut"/>
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </EventTrigger>
+                    </Canvas.Triggers>
+                </Canvas>
+
+                <StackPanel VerticalAlignment="Center" Margin="22,0">
+                    <TextBlock x:Name="HeroBrandTitle" Text="NITRO TAC" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                    <TextBlock x:Name="HeroBrandSub" Text="Safe, reversible, subscription-free GameLoop performance suite" FontSize="12.5"
+                               Foreground="{StaticResource TextBrush}" Margin="0,3,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Top telemetry KPI cards -->
+        <UniformGrid Columns="4" Margin="0,0,0,16">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock x:Name="CpuLabel" Style="{StaticResource MutedLabelStyle}"/>
+                    <TextBlock x:Name="CpuValue" Text="0%" FontSize="28" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                    <ProgressBar x:Name="CpuBar" Maximum="100" Value="0" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock x:Name="RamLabel" Style="{StaticResource MutedLabelStyle}"/>
+                    <TextBlock x:Name="RamValue" Text="0 GB" FontSize="28" FontWeight="Bold" Foreground="{StaticResource TealBrush}"/>
+                    <ProgressBar x:Name="RamBar" Maximum="100" Value="0" Foreground="{StaticResource TealBrush}" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock x:Name="GlLabel" Style="{StaticResource MutedLabelStyle}"/>
+                    <TextBlock x:Name="GlValue" Text="Preview" FontSize="20" FontWeight="Bold" Margin="0,4,0,2"/>
+                    <TextBlock x:Name="GlDetail" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="GuardLabel" Style="{StaticResource MutedLabelStyle}"/>
+                    <TextBlock x:Name="GuardValue" Text="IDLE" FontSize="20" FontWeight="Bold" Margin="0,4,0,2"/>
+                    <TextBlock x:Name="TempNote" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- Live Sparkline Chart -->
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,16">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Border Width="10" Height="10" CornerRadius="2" Background="{StaticResource AccentBrush}" Margin="0,0,5,0"/>
+                        <TextBlock Text="CPU" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,14,0"/>
+                        <Border Width="10" Height="10" CornerRadius="2" Background="{StaticResource TealBrush}" Margin="0,0,5,0"/>
+                        <TextBlock Text="RAM" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ChartTitle" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
+                </DockPanel>
+                <Border Background="{StaticResource BgBrush}" CornerRadius="8" Padding="6" Height="150">
+                    <ctrl:SparklineControl x:Name="LiveChart"
+                                           StrokeBrush="{StaticResource AccentBrush}"
+                                           SecondaryStrokeBrush="{StaticResource TealBrush}"/>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Recommended Profile + Quick Launch -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="RecTitle" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="RecProfileName" FontSize="18" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                    <TextBlock x:Name="RecProfileDetails" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,14" TextWrapping="Wrap"/>
+                    <Button x:Name="ApplyRecBtn" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="OnApplyRecommended"/>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="LaunchTitle" Style="{StaticResource SectionTitleStyle}"/>
+                    <ItemsControl x:Name="LaunchList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource ElevatedCardStyle}" Margin="0,0,0,8" Padding="12,9">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource LaunchButtonStyle}"
+                                                Padding="14,6" FontSize="12" Tag="{Binding}"
+                                                Content="Launch" Click="OnLaunchGame"/>
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                                <Border Background="#0B2620" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="8,0,0,0">
+                                                    <TextBlock Text="{Binding StatusTag}" FontSize="10" Foreground="{StaticResource TealBrush}"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding PackageName}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

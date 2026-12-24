@@ -1,0 +1,457 @@
+<UserControl x:Class="NitroTac.App.Views.DisplayView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:NitroTac.App.Views">
+    <StackPanel>
+        <TextBlock x:Name="TitleText" Style="{StaticResource PageTitleStyle}"/>
+        <TextBlock x:Name="DescText" Style="{StaticResource PageDescStyle}"/>
+
+        <!-- Hero summary banner -->
+        <Border CornerRadius="12" Height="124" Margin="0,0,0,14" ClipToBounds="True"
+                BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1">
+            <Grid>
+                <Image Source="/Assets/hero-banner.png" Stretch="UniformToFill"/>
+                <UniformGrid Columns="6" VerticalAlignment="Center" Margin="14,0">
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconDisplay}" Stroke="{StaticResource AccentBrightBrush}" StrokeThickness="1.8" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock x:Name="HeroResLabel" Text="Resolution" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroResText" Text="HD 1080P" FontSize="12.5" FontWeight="Bold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconDiamond}" Stroke="{StaticResource TealBrush}" StrokeThickness="1.8" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock x:Name="HeroGraphicsLabel" Text="Emulator graphics" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroQualityText" Text="Balanced" FontSize="12.5" FontWeight="Bold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconGauge}" Stroke="{StaticResource AccentBrightBrush}" StrokeThickness="2" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock x:Name="HeroFrameLabel" Text="Frame rate" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroMatchText" Text="120 FPS" FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource AccentBrightBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconCrosshair}" Stroke="{StaticResource TealBrush}" StrokeThickness="1.8" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock x:Name="HeroLayoutLabel" Text="Window" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroLayoutText" Text="1920 × 1080 · 16:9" FontSize="12.5" FontWeight="Bold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconBoost}" Stroke="{StaticResource AccentBrightBrush}" StrokeThickness="1.8" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock Text="Engine" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroApiText" Text="Auto" FontSize="12.5" FontWeight="Bold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#CC071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Path Data="{StaticResource IconGauge}" Stroke="{StaticResource TealBrush}" StrokeThickness="1.8" Fill="Transparent" Width="24" Height="24"/>
+                            </Viewbox>
+                            <StackPanel>
+                                <TextBlock Text="DPI" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock x:Name="HeroDpiText" Text="240" FontSize="12.5" FontWeight="Bold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+            </Grid>
+        </Border>
+
+        <!-- 4 Sub-Tabs: Game | Engine | Window | Overlay -->
+        <UniformGrid Columns="4" Margin="0,0,0,14">
+            <RadioButton x:Name="TabGame" Style="{StaticResource SubTabStyle}" GroupName="DispTab" IsChecked="True" Content="Game" Click="OnSubTabClick"/>
+            <RadioButton x:Name="TabEngine" Style="{StaticResource SubTabStyle}" GroupName="DispTab" Content="Engine" Click="OnSubTabClick"/>
+            <RadioButton x:Name="TabWindow" Style="{StaticResource SubTabStyle}" GroupName="DispTab" Content="Window" Click="OnSubTabClick"/>
+            <RadioButton x:Name="TabOverlay" Style="{StaticResource SubTabStyle}" GroupName="DispTab" Content="Overlay" Click="OnSubTabClick"/>
+        </UniformGrid>
+
+        <!-- TAB 1: GAME -->
+        <StackPanel x:Name="PanelGame">
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Resolution: real GameLoop PUBG game-settings options -->
+                <Border Grid.Column="0" Style="{StaticResource CardStyle}">
+                    <StackPanel>
+                        <TextBlock x:Name="ResSectionTitle" Text="RESOLUTION" Style="{StaticResource SectionTitleStyle}"/>
+                        <TextBlock x:Name="ResNote" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                                   Text="GameLoop's real PUBG MOBILE gaming-resolution options (pixel density only). Perspective/aspect is set separately in Window below."/>
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="Res720" Style="{StaticResource TileOptionStyle}" GroupName="Res" Tag="0" Margin="0,0,6,0" Click="OnResRowClick">
+                                <StackPanel>
+                                    <TextBlock x:Name="Res720Title" Text="SD 720P" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="Res720Sub" Text="Default" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="Res1080" Style="{StaticResource TileOptionStyle}" GroupName="Res" Tag="1" Margin="0,0,6,0" Click="OnResRowClick">
+                                <StackPanel>
+                                    <TextBlock x:Name="Res1080Title" Text="HD 1080P" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="Res1080Sub" Text="GTX 660 or higher" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="Res2K" Style="{StaticResource TileOptionStyle}" GroupName="Res" Tag="2" Click="OnResRowClick">
+                                <StackPanel>
+                                    <TextBlock x:Name="Res2KTitle" Text="Ultra HD 2K" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="Res2KSub" Text="GTX 1060+ · Vulkan" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </UniformGrid>
+
+                        <TextBlock x:Name="ResCompatText" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" FontSize="11.5" Margin="0,8,0,0"/>
+
+                        <TextBlock x:Name="ClarityGearLabel" Text="GameLoop Quality (clarity gear)" Style="{StaticResource MutedLabelStyle}" Margin="0,12,0,4"/>
+                        <ComboBox x:Name="ClarityGearCombo" SelectionChanged="OnClarityGearChanged">
+                            <ComboBoxItem x:Name="ClarityGearAuto" Content="Auto (from resolution)" Tag="0"/>
+                            <ComboBoxItem x:Name="ClarityGear4K" Content="Ultra HD 4K" Tag="1"/>
+                            <ComboBoxItem x:Name="ClarityGear2K" Content="Quad HD 2K" Tag="2"/>
+                            <ComboBoxItem x:Name="ClarityGear1080" Content="Full HD 1080p" Tag="3"/>
+                            <ComboBoxItem x:Name="ClarityGear900" Content="HD+ 900p" Tag="4"/>
+                            <ComboBoxItem x:Name="ClarityGear720" Content="HD 720p" Tag="5"/>
+                        </ComboBox>
+
+                        <TextBlock x:Name="FpsCapLabel" Text="GameLoop FPS cap" Style="{StaticResource MutedLabelStyle}" Margin="0,12,0,4"/>
+                        <ComboBox x:Name="MatchFpsCombo" SelectionChanged="OnSelectionChanged">
+                            <ComboBoxItem Content="30"/>
+                            <ComboBoxItem Content="60"/>
+                            <ComboBoxItem Content="90"/>
+                            <ComboBoxItem Content="120"/>
+                        </ComboBox>
+                    </StackPanel>
+                </Border>
+
+                <!-- Emulator graphics profile only -->
+                <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                    <StackPanel>
+                        <TextBlock x:Name="GraphicsSectionTitle" Text="GRAPHICS QUALITY (EMULATOR)" Style="{StaticResource SectionTitleStyle}"/>
+                        <TextBlock x:Name="GraphicsNote" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                                   Text="GameLoop's own per-game profile only. PUBG's in-game quality and frame rate are chosen in PUBG GRAPHICS below."/>
+                        <UniformGrid Columns="2">
+                            <RadioButton x:Name="QAuto" Style="{StaticResource TileOptionStyle}" GroupName="GfxTile" Tag="Auto" Margin="0,0,8,8" Click="OnGraphicsTileClick">
+                                <TextBlock x:Name="QAutoTitle" Text="Auto" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center"/>
+                            </RadioButton>
+                            <RadioButton x:Name="QSmooth" Style="{StaticResource TileOptionStyle}" GroupName="GfxTile" Tag="Smooth" Margin="0,0,0,8" Click="OnGraphicsTileClick">
+                                <TextBlock x:Name="QSmoothTitle" Text="Smooth" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center"/>
+                            </RadioButton>
+                            <RadioButton x:Name="QBalanced" Style="{StaticResource TileOptionStyle}" GroupName="GfxTile" Tag="Balanced" Margin="0,0,8,0" Click="OnGraphicsTileClick">
+                                <TextBlock x:Name="QBalancedTitle" Text="Balanced" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center"/>
+                            </RadioButton>
+                            <RadioButton x:Name="QHD" Style="{StaticResource TileOptionStyle}" GroupName="GfxTile" Tag="HD" Click="OnGraphicsTileClick">
+                                <TextBlock x:Name="QHDTitle" Text="HD" FontWeight="Bold" FontSize="14" HorizontalAlignment="Center"/>
+                            </RadioButton>
+                        </UniformGrid>
+                        <TextBlock x:Name="QualNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,10,0,0"
+                                   Text="Written to GameLoop (gameloop.game_display.profile.pubgm_global). HDR / Ultra HDR / Extreme HDR belong to PUBG GRAPHICS."/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- PUBG Graphics: 2x2 Match / Lobby, applied through the unified Apply -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock x:Name="PubgTitleText" Text="PUBG GRAPHICS" Style="{StaticResource SectionTitleStyle}"/>
+                            <TextBlock x:Name="PubgNoteText" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                                       Text="PUBG's own in-game Match / Lobby quality and frame rate. Applied to Active.sav via ADB inside the single Apply optimization action below (not a separate button)."/>
+                        </StackPanel>
+                        <Button x:Name="ReadFromPubgBtn" Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Top"
+                                Content="Read from PUBG" Padding="12,6" Click="OnReadInGameSave"/>
+                    </Grid>
+
+                    <UniformGrid Columns="2">
+                        <StackPanel Margin="0,0,10,10">
+                            <TextBlock x:Name="MatchFrameLabel" Text="Match — frame rate" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="MatchFrameCombo" SelectionChanged="OnPubgComboChanged" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="MatchFrameNow" Style="{StaticResource MutedLabelStyle}" Foreground="{StaticResource AccentBrightBrush}" FontSize="11.5" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,10">
+                            <TextBlock x:Name="MatchQualityLabel" Text="Match — quality" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="MatchQualityCombo" SelectionChanged="OnPubgComboChanged" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="MatchQualityNow" Style="{StaticResource MutedLabelStyle}" Foreground="{StaticResource AccentBrightBrush}" FontSize="11.5" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,0">
+                            <TextBlock x:Name="LobbyFrameLabel" Text="Lobby — frame rate" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="LobbyFrameCombo" SelectionChanged="OnPubgComboChanged" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="LobbyFrameNow" Style="{StaticResource MutedLabelStyle}" Foreground="{StaticResource AccentBrightBrush}" FontSize="11.5" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock x:Name="LobbyQualityLabel" Text="Lobby — quality" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="LobbyQualityCombo" SelectionChanged="OnPubgComboChanged" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="LobbyQualityNow" Style="{StaticResource MutedLabelStyle}" Foreground="{StaticResource AccentBrightBrush}" FontSize="11.5" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </UniformGrid>
+
+                    <TextBlock x:Name="InGameNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,10,0,0"
+                               Text="Lobby = Auto falls back to Match. HDR / Ultra HDR / Extreme HDR and 120 FPS rendering can only be confirmed visually inside PUBG → Settings → Graphics → Customize → Combat."/>
+
+                    <Border Background="#071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="InGameApplyTitle" Text="PUBG in-game apply — Active.sav via ADB (experimental, inside Apply optimization)" FontWeight="SemiBold" FontSize="12"/>
+                            <TextBlock x:Name="InGameApplyNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,4,0,8"
+                                       Text="Experimental: when Apply optimization runs, the four known IntProperty values in Active.sav are patched over GameLoop's ADB bridge (backup → patch in place → byte-exact read-back → relaunch → re-read). If GameLoop is closed, the patch is queued and runs when you press Launch PUBG Mobile. Confirm the result visually in PUBG; emulator logs are never proof of HDR or FPS. Use at your own risk."/>
+                            <CheckBox x:Name="PubgAdbCheck" Margin="0,0,0,8" Checked="OnPubgAdbConsentChanged" Unchecked="OnPubgAdbConsentChanged"/>
+                            <ProgressBar x:Name="InGameProgress" Height="4" Margin="0,0,0,8" IsIndeterminate="True" Visibility="Collapsed"/>
+                            <WrapPanel>
+                                <Button x:Name="InGameReadBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Read current save" Margin="0,0,8,6" Click="OnReadInGameSave"/>
+                                <Button x:Name="InGameUndoBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Undo last in-game apply" Margin="0,0,8,6" Click="OnUndoInGame"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="InGameStatusText" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Quick Presets -->
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock x:Name="PresetsSectionTitle" Text="QUICK PRESETS" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="PresetHint" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="One click for a verified mix of resolution and PUBG's own graphics. Staged automatically for review before Apply optimization; engine settings stay untouched."/>
+                    <UniformGrid Columns="2">
+                        <Button x:Name="PresetCompetitiveBtn" Style="{StaticResource SecondaryButtonStyle}" Tag="quick-competitive" Content="Competitive · 1080p · Smooth · 120 FPS" Margin="0,0,8,8" Padding="8,8" Click="OnPresetClick"/>
+                        <Button x:Name="PresetBalancedBtn" Style="{StaticResource SecondaryButtonStyle}" Tag="quick-balanced" Content="Balanced · 1080p · HD · High" Margin="0,0,0,8" Padding="8,8" Click="OnPresetClick"/>
+                        <Button x:Name="PresetCinematicBtn" Style="{StaticResource SecondaryButtonStyle}" Tag="quick-cinematic" Content="Cinematic · 2K · HDR · 120 FPS" Margin="0,0,8,0" Padding="8,8" Click="OnPresetClick"/>
+                        <Button x:Name="PresetUltraBtn" Style="{StaticResource SecondaryButtonStyle}" Tag="quick-ultra" Content="Ultra · 2K · Ultra HDR · 120 FPS" Padding="8,8" Click="OnPresetClick"/>
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- TAB Window: perspective / aspect, independent from resolution, auto-follows keymap -->
+        <StackPanel x:Name="PanelWindow" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock x:Name="WindowSectionTitle" Text="WINDOW" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="WindowNoteText" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="Game perspective / screen aspect. Independent from render resolution and frame rate. Selecting a Window automatically selects the matching 59-button GL FINAL keymap; preview is here, dragging/editing is in Mouse &amp; Keys."/>
+                    <UniformGrid Columns="6" Margin="0,0,0,8">
+                        <RadioButton x:Name="WindowAutoTile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="auto" Margin="0,0,6,0" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock x:Name="WindowAutoTitle" Text="Auto" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="WindowAutoSub" Text="16:9 recommended" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="Window43Tile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="aspect-4-3" Margin="0,0,6,0" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock Text="4:3" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="Window43Sub" Text="GameLoop preset" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="Window1610Tile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="aspect-16-10" Margin="0,0,6,0" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock Text="16:10" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="Window1610Sub" Text="GameLoop preset" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="Window169Tile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="aspect-16-9" Margin="0,0,6,0" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock Text="16:9" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="Window169Sub" Text="GameLoop preset" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="Window219Tile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="aspect-21-9" Margin="0,0,6,0" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock Text="21:9" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="Window219Sub" Text="GameLoop preset" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="Window32Tile" Style="{StaticResource TileOptionStyle}" GroupName="WindowTile" Tag="aspect-3-2" Click="OnWindowAspectClick">
+                            <StackPanel>
+                                <TextBlock Text="3:2" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="Window32Sub" Text="GameLoop preset" FontSize="10" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </UniformGrid>
+
+                    <StackPanel x:Name="WindowCategoryHost"/>
+
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="WindowManualLabel" Grid.Column="0" Text="Manual size:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource TextMutedBrush}"/>
+                        <TextBox x:Name="WindowWidthBox" Grid.Column="1" Text="1920" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text=" × " VerticalAlignment="Center" Margin="6,0" Foreground="{StaticResource TextMutedBrush}"/>
+                        <TextBox x:Name="WindowHeightBox" Grid.Column="3" Text="1080" VerticalAlignment="Center"/>
+                        <Button x:Name="WindowManualBtn" Grid.Column="4" Style="{StaticResource SecondaryButtonStyle}" Content="Use manual size" Margin="10,0,0,0" Padding="10,4" Click="OnWindowManualClick"/>
+                        <Button x:Name="OpenKeymapEditorBtn" Grid.Column="5" Style="{StaticResource SecondaryButtonStyle}" Content="Edit buttons in Mouse &amp; Keys" HorizontalAlignment="Right" Padding="10,4" Click="OnOpenKeymapEditor"/>
+                    </Grid>
+
+                    <TextBlock x:Name="WindowWarningText" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" FontSize="11.5" Margin="0,8,0,0"/>
+
+                    <Border Background="#040D0C" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+                        <StackPanel>
+                            <Grid HorizontalAlignment="Center">
+                                <Border x:Name="WindowPreviewFrame" Background="#03100E" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1.5" CornerRadius="4" Width="400" Height="225" ClipToBounds="True">
+                                    <Grid>
+                                        <Image x:Name="WindowHudImage" Stretch="Fill" Opacity="0.25" Visibility="Collapsed"/>
+                                        <Canvas x:Name="WindowKeyCanvas" IsHitTestVisible="False" Width="400" Height="225"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                            <TextBlock x:Name="WindowPreviewCaption" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- TAB 2: ENGINE -->
+        <StackPanel x:Name="PanelEngine" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock x:Name="EngineTitleText" Text="Engine &amp; GPU" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="EngineNoteText" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="GameLoop rendering and GPU settings. Engine process priority, CPU affinity and session tuning live in Boost Lab so they are never duplicated here."/>
+                    <UniformGrid Columns="2" Margin="0,0,0,12">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock x:Name="ApiLabel" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="ApiCombo" SelectionChanged="OnSelectionChanged"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock x:Name="AaLabel" Style="{StaticResource MutedLabelStyle}"/>
+                            <ComboBox x:Name="AaCombo" SelectionChanged="OnSelectionChanged">
+                                <ComboBoxItem Content="0"/>
+                                <ComboBoxItem Content="2"/>
+                                <ComboBoxItem Content="4"/>
+                            </ComboBox>
+                        </StackPanel>
+                    </UniformGrid>
+                    <TextBlock x:Name="DpiLabel" Style="{StaticResource MutedLabelStyle}"/>
+                    <Slider x:Name="DpiSlider" Minimum="120" Maximum="480" TickFrequency="40" IsSnapToTickEnabled="True" ValueChanged="OnSliderChanged"/>
+                    <TextBlock x:Name="DpiValue" FontSize="12" Foreground="{StaticResource AccentBrightBrush}" Margin="0,2,0,10"/>
+
+                    <Border Background="#071B17" BorderBrush="{StaticResource BorderInputBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,2">
+                        <StackPanel>
+                            <TextBlock x:Name="GpuOptionsTitle" Text="GPU &amp; WINDOWS RENDERING" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TealBrush}" Margin="0,0,0,6"/>
+                            <CheckBox x:Name="HighPerfGpuCheck" Margin="0,0,0,4" Click="OnEngineOptionChanged"/>
+                            <CheckBox x:Name="RenderOptimizeCheck" Margin="0,0,0,4" Click="OnEngineOptionChanged"/>
+                            <CheckBox x:Name="ShaderCacheCheck" Margin="0,0,0,4" Click="OnEngineOptionChanged"/>
+                            <CheckBox x:Name="DisableFsoCheck" Margin="0,0,0,2" Click="OnEngineOptionChanged"/>
+                            <TextBlock x:Name="GpuOptionsNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock x:Name="AllocationTitle" Text="CPU &amp; MEMORY ALLOCATION" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="AllocationNote" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock x:Name="EngineCoresLabel" Text="CPU cores for the emulator" Style="{StaticResource MutedLabelStyle}"/>
+                            <Slider x:Name="EngineCoresSlider" Minimum="1" Maximum="16" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnAllocationChanged"/>
+                            <TextBlock x:Name="EngineCoresValue" Foreground="{StaticResource AccentBrightBrush}" FontSize="12"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock x:Name="EngineRamLabel" Text="RAM for the emulator (MB)" Style="{StaticResource MutedLabelStyle}"/>
+                            <Slider x:Name="EngineRamSlider" Minimum="1024" Maximum="16384" TickFrequency="1024" IsSnapToTickEnabled="True" ValueChanged="OnAllocationChanged"/>
+                            <TextBlock x:Name="EngineRamValue" Foreground="{StaticResource TealBrush}" FontSize="12"/>
+                        </StackPanel>
+                    </UniformGrid>
+                    <TextBlock x:Name="EngineAllocationWarning" FontSize="12" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                    <DockPanel>
+                        <Button x:Name="ResetAllocationBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryButtonStyle}" Content="Reset to device allocation" Padding="10,4" Click="OnResetAllocation"/>
+                        <TextBlock x:Name="AllocationDeviceText" Style="{StaticResource MutedLabelStyle}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- TAB 3: OVERLAY -->
+        <Border x:Name="PanelOverlay" Style="{StaticResource CardStyle}" Margin="0,0,0,14" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock x:Name="OverlayTitleText" Text="NITRO TAC Live HUD Overlay" Style="{StaticResource SectionTitleStyle}"/>
+                <CheckBox x:Name="OverlayCheck" Content="Show draggable live HUD overlay (CPU / RAM / Session Guard)" Checked="OnOverlayToggle" Unchecked="OnOverlayToggle"/>
+                <TextBlock Text="Overlay opacity %" Style="{StaticResource MutedLabelStyle}" Margin="0,10,0,4"/>
+                <Slider x:Name="OverlayOpacitySlider" Minimum="30" Maximum="100" Value="85" ValueChanged="OnOverlayOpacityChanged"/>
+                <TextBlock x:Name="OverlayOpacityValue" Text="85%" FontSize="12" Foreground="{StaticResource AccentBrightBrush}" Margin="0,2,0,8"/>
+                <TextBlock x:Name="OverlayScaleLabel" Text="Overlay size" Style="{StaticResource MutedLabelStyle}" Margin="0,0,0,4"/>
+                <Slider x:Name="OverlayScaleSlider" Minimum="50" Maximum="200" Value="100" TickFrequency="10" IsSnapToTickEnabled="True" ValueChanged="OnOverlayScaleChanged"/>
+                <TextBlock x:Name="OverlayScaleValue" Text="100%" FontSize="12" Foreground="{StaticResource AccentBrightBrush}" Margin="0,2,0,8"/>
+                <TextBlock x:Name="OverlayNoteText" Text="Drag the floating HUD anywhere on your screen. Uses zero game DLL hooking or injection."
+                           Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Live preview + single Apply hint (the Apply optimization button is in the bottom bar) -->
+        <Border Style="{StaticResource ElevatedCardStyle}" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock x:Name="LivePreviewTitle" Style="{StaticResource SectionTitleStyle}" Text="LIVE PREVIEW — STAGED CHANGES"/>
+                <TextBlock x:Name="LivePreviewSummary" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <TextBlock x:Name="LivePreviewEmpty" Style="{StaticResource MutedLabelStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <ItemsControl x:Name="DiffList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="#071B17" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,5">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="180"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding Key}" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding OldValue}" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Right" TextWrapping="Wrap"/>
+                                    <TextBlock Grid.Column="2" Text="  ➜  " Foreground="{StaticResource AccentBrightBrush}" FontWeight="Bold"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding NewValue}" Foreground="{StaticResource AccentBrightBrush}" FontWeight="Bold" TextWrapping="Wrap"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button x:Name="RestoreBtn" Style="{StaticResource DangerButtonStyle}" Click="OnRestore"/>
+                    <Button x:Name="DiscardPendingBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="10,0,0,0" Click="OnDiscardPending"/>
+                    <TextBlock x:Name="ApplyHintText" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="{StaticResource AccentBrightBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource ElevatedCardStyle}">
+            <StackPanel>
+                <TextBlock x:Name="ResultText" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                           Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NitroTac.App/NitroTac.App.csproj" />
+    <Project Path="src/NitroTac.Core/NitroTac.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NitroTac.Tests/NitroTac.Tests.csproj" />
+  </Folder>
+</Solution>

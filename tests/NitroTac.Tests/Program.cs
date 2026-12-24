@@ -1,0 +1,1968 @@
+﻿using NitroTac.Core.Models;
+using NitroTac.Core.Services;
+
+int passed = 0;
+int failed = 0;
+
+void Check(string name, Action test)
+{
+    try
+    {
+        test();
+        passed++;
+        Console.WriteLine($"[PASS] {name}");
+    }
+    catch (Exception ex)
+    {
+        failed++;
+        Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+    }
+}
+
+void Assert(bool condition, string message)
+{
+    if (!condition)
+        throw new InvalidOperationException(message);
+}
+
+static byte[] BuildProp(string name, string typeName, byte[] value)
+{
+    using var ms = new MemoryStream();
+    using var w = new BinaryWriter(ms);
+    var nb = System.Text.Encoding.ASCII.GetBytes(name + "\0");
+    var tn = System.Text.Encoding.ASCII.GetBytes(typeName + "\0");
+    w.Write(nb.Length); w.Write(nb);
+    w.Write(tn.Length); w.Write(tn);
+    if (typeName == "IntProperty") { w.Write(4); w.Write(new byte[5]); }
+    else { w.Write(new byte[8]); }
+    w.Write(value);
+    return ms.ToArray();
+}
+
+static byte[] BuildSave(int lobbyFps, int battleFps, int lobbyQ, int battleQ, int autoAdapt)
+{
+    using var ms = new MemoryStream();
+    ms.Write("GVAS"u8);
+    ms.Write(new byte[8]);
+    ms.Write(BuildProp("LobbyFPS", "IntProperty", BitConverter.GetBytes(lobbyFps)));
+    ms.Write(BuildProp("BattleFPS", "IntProperty", BitConverter.GetBytes(battleFps)));
+    ms.Write(BuildProp("LobbyRenderQuality", "IntProperty", BitConverter.GetBytes(lobbyQ)));
+    ms.Write(BuildProp("BattleRenderQuality", "IntProperty", BitConverter.GetBytes(battleQ)));
+    ms.Write(BuildProp("DeviceAutoAdaptEX", "BoolProperty", new[] { (byte)autoAdapt }));
+    ms.Write(BuildProp("HasGraphicsSeparateConfig", "BoolProperty", new byte[] { 1 }));
+    return ms.ToArray();
+}
+
+static string FindBundledBaseKeymap()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    for (var i = 0; i < 10 && dir != null; i++, dir = dir.Parent)
+    {
+        var candidate = Path.Combine(dir.FullName, "src", "NitroTac.App", "Assets", "Keymaps", "com.tencent.ig.keymap.xml");
+        if (File.Exists(candidate)) return candidate;
+    }
+    throw new FileNotFoundException("Bundled base keymap not found from test output folder.");
+}
+
+static string CreateKeymapTestDb(string path)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}");
+    conn.Open();
+    using (var cmd = conn.CreateCommand())
+    {
+        cmd.CommandText = @"
+CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);
+CREATE TABLE key_map_configs_cache_official (key TEXT PRIMARY KEY, value0 TEXT, value1 TEXT);
+CREATE TABLE key_map_screenshot (pkg_name TEXT, mode_id TEXT, solution_id TEXT, pic BLOB);
+CREATE TABLE key_map_aux_setting (pkg_name TEXT PRIMARY KEY, tips INTEGER, remark INTEGER);";
+        cmd.ExecuteNonQuery();
+    }
+    using (var cmd = conn.CreateCommand())
+    {
+        cmd.CommandText = @"INSERT INTO configs (key, value, encrypt, json_data)
+VALUES ('androws.com.tencent.ig.local_user_config', $local, 0, ''),
+       ('androws.com.tencent.ig.smk', '<root>ORIGINAL_KEYS</root>', 0, '');";
+        cmd.Parameters.AddWithValue("$local",
+            "{\"landscape_render_wnd_size\":[2560,1440],\"frame_rate\":120,\"clarity\":2,\"aspect_ratio\":5,\"user_select_aspect_ratio\":false,\"resolution\":[0,0]}");
+        cmd.ExecuteNonQuery();
+    }
+    using (var cmd = conn.CreateCommand())
+    {
+        cmd.CommandText = @"INSERT INTO key_map_configs_cache_official (key, value0, value1)
+VALUES ('keymap_mode.unlogin.com.tencent.ig.5', $mode, '0'),
+       ('lastmodeid.unlogin.com.tencent.ig', '5', ''),
+       ('keymap_data.unlogin.com.tencent.ig.5.1797819363767', 'ORIGINAL_XML', '0');";
+        cmd.Parameters.AddWithValue("$mode",
+            "{\"modeId\":5,\"solutions\":{\"1797819363767\":{\"inputType\":1,\"level\":0,\"solutionId\":\"1797819363767\",\"solutionName\":\"GL FINAL 29 2K\",\"sourceDesc\":{\"solutionId\":\"1797819363767\",\"sourceType\":0}}},\"lastSolutionId\":\"1797819363767\",\"lastSolutionIdType\":{\"id\":\"1797819363767\",\"type\":0}}");
+        cmd.ExecuteNonQuery();
+    }
+    return path;
+}
+
+static string ReadDbScalar(string path, string sql, params (string Name, object Value)[] args)
+{
+    using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}");
+    conn.Open();
+    using var cmd = conn.CreateCommand();
+    cmd.CommandText = sql;
+    foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+    return cmd.ExecuteScalar()?.ToString() ?? "";
+}
+
+var tempRoot = Path.Combine(Path.GetTempPath(), $"nitro_tac_test_{Guid.NewGuid():N}");
+Directory.CreateDirectory(tempRoot);
+
+try
+{
+    Check("DisplayProfile.Normalize clamps invalid values", () =>
+    {
+        var p = new DisplayProfile
+        {
+            Width = 99999,
+            Height = 100,
+            LobbyFps = 77,
+            MatchFps = 500,
+            SceneScalePercent = 300,
+            Dpi = 10,
+            AntiAliasing = 8,
+            FsrSharpnessPercent = -50
+        };
+        p.Normalize();
+        Assert(p.Width == 3840, "Width clamp failed");
+        Assert(p.Height == 576, "Height clamp failed");
+        Assert(p.LobbyFps == 60, "LobbyFps fallback failed");
+        Assert(p.MatchFps == 90, "MatchFps fallback failed");
+        Assert(p.SceneScalePercent == 150, "SceneScale clamp failed");
+        Assert(p.Dpi == 120, "DPI clamp failed");
+        Assert(p.AntiAliasing == 2, "AA fallback failed");
+        Assert(p.FsrSharpnessPercent == 0, "FSR sharpness clamp failed");
+    });
+
+    Check("JsonStore saves atomically and loads back accurately", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "store1"));
+        var settings = new AppSettings { Language = "ar", AutoBackupBeforeApply = false, LastProfileName = "Test" };
+        store.Save("settings.json", settings);
+        Assert(!File.Exists(store.GetPath("settings.json.tmp")), "Temp file should be removed");
+        var loaded = store.Load("settings.json", () => new AppSettings());
+        Assert(loaded.Language == "ar" && !loaded.AutoBackupBeforeApply, "Settings round-trip failed");
+    });
+
+    Check("DisplayConfigService preview diff & backup/restore (safe mode)", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "display"));
+        var svc = new DisplayConfigService(store);
+        var noInstall = new GameLoopInstallInfo { Detected = false };
+
+        var initial = svc.LoadProfile();
+        var updated = PresetCatalog.DisplayPresets.First(p => p.Id == "ultra-hd-4k-120").Clone();
+        var diffs = svc.PreviewDiff(initial, updated);
+        Assert(diffs.Count >= 4, "Expected multiple diff entries");
+
+        var applyRes = svc.Apply(updated, noInstall, createBackup: true);
+        Assert(applyRes.Success && svc.HasBackup(), "Backup was not created");
+
+        var afterApply = svc.LoadProfile();
+        Assert(afterApply.Width == 3840 && afterApply.MatchFps == 120, "Updated profile not saved");
+
+        var restoreRes = svc.RestoreBackup(noInstall);
+        Assert(restoreRes.Success, "Restore failed");
+        var afterRestore = svc.LoadProfile();
+        Assert(afterRestore.Width == initial.Width, "Restored profile did not match initial");
+    });
+
+    Check("DeviceProfileService validates OS headroom warnings", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "device"));
+        var svc = new DeviceProfileService(store);
+        var greedy = new DeviceProfile { Manufacturer = "Test", Model = "X1", CpuCores = 16, RamMb = 15000 };
+        var res = svc.ValidateAgainstHost(greedy, hostLogicalCores: 8, hostRamGb: 16);
+        Assert(res.Warnings.Count == 2, $"Expected 2 warnings, got {res.Warnings.Count}");
+    });
+
+    Check("BoostLabService.BuildAffinityMask reserves OS cores", () =>
+    {
+        var mask8 = BoostLabService.BuildAffinityMask(8, 2);
+        // Cores 2..7 => 0b11111100 = 252
+        Assert(mask8 == 0b11111100, $"Unexpected 8-core mask: {mask8}");
+        var mask2 = BoostLabService.BuildAffinityMask(2, 2);
+        Assert(mask2 > 0, "Affinity mask must never be zero");
+    });
+
+    Check("StorageBackupService creates SHA-256 verified backup and fast-imports", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "storage"));
+        var svc = new StorageBackupService(store);
+        var src = Path.Combine(tempRoot, "game_src");
+        var bkpRoot = Path.Combine(tempRoot, "bkp_root");
+        var restoreDst = Path.Combine(tempRoot, "restore_dst");
+        Directory.CreateDirectory(Path.Combine(src, "paks"));
+        File.WriteAllText(Path.Combine(src, "config.ini"), "quality=hdr\nfps=120");
+        File.WriteAllBytes(Path.Combine(src, "paks", "sample.pak"), new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+
+        var rec = svc.CreateBackupAsync(src, bkpRoot, "SmokeBackup", "PUBG").GetAwaiter().GetResult();
+        Assert(rec.FileCount == 2, "Backup file count mismatch");
+        Assert(StorageBackupService.VerifyBackupIntegrity(rec), "Backup SHA-256 verification failed");
+
+        var (ok, count, _) = svc.FastImportAsync(rec, restoreDst).GetAwaiter().GetResult();
+        Assert(ok && count == 2, "Fast import failed");
+        Assert(File.Exists(Path.Combine(restoreDst, "paks", "sample.pak")), "Imported file missing");
+
+        // Tamper test: must detect modified manifest
+        File.AppendAllText(Path.Combine(rec.BackupPath, "_nitro_manifest.sha256"), "TAMPERED");
+        Assert(!StorageBackupService.VerifyBackupIntegrity(rec), "Tampered manifest must fail verification");
+    });
+
+    Check("PcCheckService runs full host scan and computes valid score", () =>
+    {
+        var svc = new PcCheckService();
+        var report = svc.RunFullScan(new GameLoopInstallInfo { Detected = false });
+        Assert(report.Checks.Count == 13, $"Expected 13 checks, got {report.Checks.Count}");
+        Assert(report.ReadinessScore is >= 20 and <= 100, "Score out of bounds");
+        var text = PcCheckService.FormatReportText(report);
+        Assert(text.Contains("NITRO TAC Diagnostic Report"), "Report formatting missing header");
+    });
+
+    Check("SystemIntegrationService.ParseLogicalCpuSpec handles ranges", () =>
+    {
+        var mask = SystemIntegrationService.ParseLogicalCpuSpec("0-3, 6", 8);
+        Assert(mask == 0b01001111, $"Unexpected mask: {mask}");
+        var empty = SystemIntegrationService.ParseLogicalCpuSpec("", 8);
+        Assert(empty == 0, "Empty spec should return 0");
+    });
+
+    Check("PresetCatalog includes REDMAGIC 9 Pro device preset", () =>
+    {
+        Assert(PresetCatalog.DevicePresets.Any(d => d.Name == "REDMAGIC 9 Pro" && d.Manufacturer == "nubia"),
+            "Missing REDMAGIC 9 Pro preset");
+    });
+
+    Check("NetworkOptimizerService reads adapter summary safely", () =>
+    {
+        var summary = NetworkOptimizerService.GetActiveAdapterSummary();
+        Assert(!string.IsNullOrWhiteSpace(summary), "Adapter summary should not be blank");
+    });
+
+    Check("BoostLabService.DiscoverCacheFolders & CleanCache handles GameLoop folders safely", () =>
+    {
+        var fakeRoot = Path.Combine(tempRoot, "FakeGameLoop", "Application", "7.0.192.0");
+        var cacheDir = Path.Combine(fakeRoot, "ShaderCache");
+        Directory.CreateDirectory(cacheDir);
+        File.WriteAllText(Path.Combine(cacheDir, "shader_01.bin"), "cached_data");
+
+        var install = new GameLoopInstallInfo { Detected = true, RootPath = fakeRoot };
+        var folders = BoostLabService.DiscoverCacheFolders(install);
+        Assert(folders.Any(f => f.Equals(cacheDir, StringComparison.OrdinalIgnoreCase)),
+            "ShaderCache folder was not discovered");
+
+        var scan = BoostLabService.ScanCache(install);
+        Assert(scan.Exists && scan.FileCount >= 1, "ScanCache did not find dummy cache file");
+
+        var (deleted, freed, _) = BoostLabService.CleanCache(cacheDir);
+        Assert(deleted == 1 && freed > 0, "CleanCache did not remove dummy cache file");
+    });
+
+    Check("GameLoopDetector detects GameLoop 7.x LauncherExe & EmulatorExe", () =>
+    {
+        var glApp = Path.Combine(tempRoot, "FakeGL", "Application");
+        var verDir = Path.Combine(glApp, "7.0.192.0");
+        Directory.CreateDirectory(verDir);
+        File.WriteAllText(Path.Combine(glApp, "GameLoopLauncher.exe"), "stub");
+        File.WriteAllText(Path.Combine(verDir, "GameLoopEmulator.exe"), "stub");
+
+        var info = new GameLoopDetector().Detect(glApp);
+        Assert(info.Detected, "GameLoop 7.x should be detected");
+        Assert(info.LauncherExe != null && info.LauncherExe.EndsWith("GameLoopLauncher.exe"), "LauncherExe missing");
+        Assert(info.EmulatorExe != null && info.EmulatorExe.EndsWith("GameLoopEmulator.exe"), "EmulatorExe missing");
+    });
+
+    Check("GameLoopConfigsDbService updates resolution, aspect ratio, clarity, FPS, PUBG profile, and device", () =>
+    {
+        var dbPath = Path.Combine(tempRoot, "Configs.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO configs (key, value, encrypt, json_data) VALUES ('androws.com.tencent.ig.local_user_config', '{}', 0, '');";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO configs (key, value, encrypt, json_data) VALUES ('androws.com.tencent.ig.guest_config', '{}', 0, '');";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO configs (key, value, encrypt, json_data) VALUES ('androws.com.tencent.ig.smk', '<root>ORIGINAL_KEYS</root>', 0, '');";
+            cmd.ExecuteNonQuery();
+        }
+
+        var dbSvc = new GameLoopConfigsDbService(dbPath);
+        var disp = new DisplayProfile { Width = 2560, Height = 1440, MatchFps = 120, Quality = GraphicsQuality.HD, IpadViewMode = "ipad-4-3" };
+        Assert(dbSvc.ApplyDisplaySettings(disp, out var note1), $"ApplyDisplaySettings failed: {note1}");
+        Assert(note1.Contains("Verified"), $"Expected Verified note, got: {note1}");
+
+        // Selective apply check: second apply with identical values must skip rewrite
+        Assert(dbSvc.ApplyDisplaySettings(disp, out var note2), $"Second ApplyDisplaySettings failed: {note2}");
+        Assert(note2.Contains("already up-to-date"), $"Expected selective skip, got: {note2}");
+
+        var dev = new DeviceProfile { Manufacturer = "nubia", Model = "NX769J" };
+        Assert(dbSvc.ApplyDeviceProfile(dev, out _), "ApplyDeviceProfile failed");
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'";
+            var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1440,
+                $"Render resolution not written: {json.ToJsonString()}");
+            Assert(json["frame_rate"]!.GetValue<int>() == 120, "frame_rate not written");
+            Assert(json["clarity"]!.GetValue<int>() == 2, $"2K must map to clarity=2, got {json["clarity"]}");
+            Assert(json["aspect_ratio"]!.GetValue<int>() == 4, $"4:3 must map to aspect_ratio=4, got {json["aspect_ratio"]}");
+            Assert(json["user_select_aspect_ratio"]!.GetValue<bool>(), "user_select_aspect_ratio must be true for iPad aspect");
+            Assert(json["resolution"]![0]!.GetValue<int>() == 0 && json["resolution"]![1]!.GetValue<int>() == 0,
+                "Gear resolution must leave resolution=[0,0]");
+
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
+            var pubgRaw = cmd.ExecuteScalar()?.ToString() ?? "";
+            Assert(pubgRaw.Length > 0, "PUBG per-game profile row was not written");
+            var pubg = System.Text.Json.Nodes.JsonNode.Parse(pubgRaw)!.AsObject();
+            Assert(pubg["version"]!.GetValue<int>() == 1, "PUBG profile version must be 1");
+            Assert(pubg["resolution"]!.GetValue<int>() == 2, $"2K must map to PUBG resolution=2, got {pubg["resolution"]}");
+            Assert(pubg["render_quality"]!.GetValue<int>() == 2, $"HD must map to render_quality=2, got {pubg["render_quality"]}");
+
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.smk'";
+            var smk = cmd.ExecuteScalar()?.ToString() ?? "";
+            Assert(smk == "<root>ORIGINAL_KEYS</root>", "Original keymap must never be modified or deleted");
+        }
+
+        // Auto quality omits render_quality; custom/900p resolution + old iPad label normalization
+        var disp2 = new DisplayProfile { Width = 1600, Height = 900, MatchFps = 90, Quality = GraphicsQuality.Auto, IpadViewMode = "iPad Pro 11\"" };
+        Assert(dbSvc.ApplyDisplaySettings(disp2, out var note3), $"Auto quality apply failed: {note3}");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'";
+            var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(json["clarity"]!.GetValue<int>() == 4, $"900p must map to clarity=4, got {json["clarity"]}");
+            Assert(json["aspect_ratio"]!.GetValue<int>() == 3, $"3:2 must map to aspect_ratio=3, got {json["aspect_ratio"]}");
+            Assert(json["frame_rate"]!.GetValue<int>() == 90, "frame_rate not updated to 90");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 1600 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 900,
+                "Render resolution must stay 1600x900");
+
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'gameloop.game_display.profile.pubgm_global'";
+            var pubg = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(pubg["resolution"]!.GetValue<int>() == 1, $"900p should map to PUBG resolution=1, got {pubg["resolution"]}");
+            Assert(!pubg.ContainsKey("render_quality"), "Auto quality must omit render_quality");
+        }
+
+        // Manual clarity gear override: 1080p resolution card + explicit 2K Quality gear must write clarity=2.
+        var disp3 = new DisplayProfile { Width = 1920, Height = 1080, MatchFps = 60, ClarityGear = 2 };
+        Assert(dbSvc.ApplyDisplaySettings(disp3, out var note4), $"Manual clarity gear apply failed: {note4}");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'";
+            var json = System.Text.Json.Nodes.JsonNode.Parse(cmd.ExecuteScalar()?.ToString() ?? "{}")!.AsObject();
+            Assert(json["clarity"]!.GetValue<int>() == 2, $"Explicit 2K clarity gear must write clarity=2, got {json["clarity"]}");
+            Assert(json["user_select_clarity"]!.GetValue<bool>(), "user_select_clarity must stay true");
+            Assert(json["landscape_render_wnd_size"]![0]!.GetValue<int>() == 1920 && json["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1080,
+                "Resolution card size must stay 1920x1080 when only clarity gear is overridden");
+        }
+    });
+
+    Check("GameLoopDisplayMapping uses verified clarity and aspect enums", () =>
+    {
+        Assert(GameLoopDisplayMapping.ClarityForResolution(3840, 2160) == 1, "4K must be clarity 1");
+        Assert(GameLoopDisplayMapping.ClarityForResolution(2560, 1440) == 2, "2K must be clarity 2");
+        Assert(GameLoopDisplayMapping.ClarityForResolution(1920, 1080) == 3, "1080p must be clarity 3");
+        Assert(GameLoopDisplayMapping.ClarityForResolution(1600, 900) == 4, "900p must be clarity 4");
+        Assert(GameLoopDisplayMapping.ClarityForResolution(1280, 720) == 5, "720p must be clarity 5");
+        Assert(GameLoopDisplayMapping.ClarityForResolution(2388, 1668) == 0, "Custom size must be clarity 0");
+
+        Assert(GameLoopDisplayMapping.AspectFor("off") == (5, false), "Off must be 16:9 (5) and not user-selected");
+        Assert(GameLoopDisplayMapping.AspectFor("ipad-4-3") == (4, true), "4:3 must be aspect 4");
+        Assert(GameLoopDisplayMapping.AspectFor("ipad-pro-11") == (3, true), "iPad Pro 11 must be 3:2 (3)");
+        Assert(GameLoopDisplayMapping.AspectFor("tablet-16-10") == (2, true), "16:10 must be aspect 2");
+        Assert(GameLoopDisplayMapping.AspectFor("ultrawide-21-9") == (1, true), "21:9 must be aspect 1");
+        Assert(GameLoopDisplayMapping.NormalizeAspectId("iPad Air / Mini - 4:3 (1920×1440)") == "ipad-4-3", "Legacy iPad label must normalize");
+    });
+
+    Check("PUBG per-game profile mapping covers Auto/Smooth/Balanced/HD and resolutions", () =>
+    {
+        Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.Auto) == null, "Auto must omit render_quality");
+        Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.Smooth) == 0, "Smooth must be 0");
+        Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.Balanced) == 1, "Balanced must be 1");
+        Assert(GameLoopDisplayMapping.PubgRenderQuality(GraphicsQuality.HD) == 2, "HD must be 2");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(1280, 720) == 0, "720p must be 0");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(1920, 1080) == 1, "1080p must be 1");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(2560, 1440) == 2, "2K must be 2");
+        Assert(GameLoopDisplayMapping.PubgResolutionFor(3840, 2160) == 2, "4K must fall back to 2K (2)");
+    });
+
+    Check("DisplayProfile.Normalize separates iPad aspect from render resolution", () =>
+    {
+        var p = new DisplayProfile
+        {
+            Width = 2560,
+            Height = 1440,
+            IpadViewMode = "iPad Pro 12.9\" - 4:3 (2560×1920)",
+            Quality = (GraphicsQuality)3, // old serialized HDR value must become HD
+            InGameGraphicsTarget = "hdr"
+        };
+        p.Normalize();
+        Assert(p.Width == 2560 && p.Height == 1440, "Aspect normalization must not touch render resolution");
+        Assert(p.IpadViewMode == "ipad-4-3", $"Unexpected aspect id: {p.IpadViewMode}");
+        Assert(p.Quality == GraphicsQuality.HD, $"Legacy HDR value must normalize to HD, got {p.Quality}");
+        Assert(p.InGameGraphicsTarget == "HDR", $"In-game target normalization failed: {p.InGameGraphicsTarget}");
+    });
+
+    Check("GameLoop direct launch args & process list cover GLABox and service", () =>
+    {
+        Assert(GameLoopDetector.BuildDirectLaunchArgs("com.tencent.ig", "GameLoopEmulator.exe")
+            == "--from \"2\" --launch-pkg-name \"com.tencent.ig\" --launch-proc-name \"GameLoopEmulator.exe\"",
+            "Direct launch args mismatch");
+        var info = new GameLoopInstallInfo { Detected = true, EmulatorExe = @"C:\GL\GameLoopEmulator.exe" };
+        Assert(GameLoopDetector.DirectLaunchArgsFor(PresetCatalog.GameTargets[0], info)
+            == "--from \"2\" --launch-pkg-name \"com.tencent.ig\" --launch-proc-name \"GameLoopEmulator.exe\"",
+            "DirectLaunchArgsFor mismatch");
+        var names = GameLoopDetector.KnownProcessNames;
+        foreach (var required in new[] { "GameLoopService", "GLABoxSVC", "GLABoxHeadless", "GLABoxManage", "GameLoopEmulator" })
+            Assert(names.Contains(required, StringComparer.OrdinalIgnoreCase), $"Missing process name: {required}");
+        Assert(GameLoopDetector.GetGameIconPath("com.example.doesnotexist") == null, "Missing game icon should return null");
+    });
+
+    Check("BoostLabService high-resolution timer toggle runs safely", () =>
+    {
+        BoostLabService.SetHighResolutionTimer(true);
+        BoostLabService.SetHighResolutionTimer(false);
+    });
+
+    Check("DisplayConfigService.MapGameLoop7RenderMode matches GameLoop 7 log evidence", () =>
+    {
+        Assert(DisplayConfigService.MapGameLoop7RenderMode(RenderApi.Auto) == 0, "Auto must map to 0");
+        Assert(DisplayConfigService.MapGameLoop7RenderMode(RenderApi.OpenGLPlus) == 1, "OpenGLPlus must map to 1 (GameLoop logs RenderMode=1 => opengl)");
+        Assert(DisplayConfigService.MapGameLoop7RenderMode(RenderApi.Vulkan) == 2, "Vulkan must map to 2");
+    });
+
+    Check("LocalizationService has 100% EN/AR key parity", () =>
+    {
+        var L = new LocalizationService();
+        var enMissingInAr = L.EnglishKeys.Except(L.ArabicKeys).ToList();
+        var arMissingInEn = L.ArabicKeys.Except(L.EnglishKeys).ToList();
+        Assert(enMissingInAr.Count == 0, $"Keys missing in AR: {string.Join(", ", enMissingInAr)}");
+        Assert(arMissingInEn.Count == 0, $"Keys missing in EN: {string.Join(", ", arMissingInEn)}");
+        L.SetLanguage("ar");
+        Assert(L.IsRtl && L["Nav.Home"] == "الرئيسية", "Arabic switch failed");
+        L.SetLanguage("en");
+        Assert(!L.IsRtl && L["Nav.Home"] == "Home", "English switch failed");
+    });
+
+    Check("PresetCatalog recommends valid profiles & keymap coordinates", () =>
+    {
+        var low = PresetCatalog.RecommendDisplayProfile(4, 2);
+        var high = PresetCatalog.RecommendDisplayProfile(32, 16);
+        Assert(low.Width == 1280 && high.Width == 2560, "Recommendation tiers unexpected");
+        var km = PresetCatalog.CreateKeymapPreset(2560, 1440, "2K");
+        Assert(km.Bindings.Count >= 10 && km.Bindings.All(b => b.XPercent is >= 0 and <= 100 && b.YPercent is >= 0 and <= 100),
+            "Keymap binding coords out of bounds");
+    });
+
+    Check("HardwareTelemetryService captures valid live memory sample", () =>
+    {
+        var svc = new HardwareTelemetryService();
+        var s = svc.CaptureSample();
+        Assert(s.RamTotalGb > 0 && s.RamUsedPercent is >= 0 and <= 100, "Invalid memory telemetry");
+        Assert(s.TemperatureC == null, "Safe mode must not fabricate kernel temperature readings");
+    });
+
+    Check("Keymap parser extracts exact SolutionName and SolutionID", () =>
+    {
+        var content = "<KeyMapFileData><Screenshot><RawData>AQID</RawData></Screenshot>" +
+                      "<Item><KeyMapSolution SolutionID=\"778899\" SolutionName=\"My iPad Layout\"><Key/></KeyMapSolution></Item></KeyMapFileData>";
+        var parsed = GameLoopKeymapImportService.ParseKeymapContent(content, 123);
+        Assert(parsed.SolutionId == "778899", $"Wrong id: {parsed.SolutionId}");
+        Assert(parsed.SolutionName == "My iPad Layout", $"Wrong name: {parsed.SolutionName}");
+        Assert(parsed.Screenshot.Length == 3, "Screenshot bytes not decoded");
+        Assert(!parsed.SolutionName.Contains("SolutionName"), "Name must not include attribute markup");
+    });
+
+    Check("GameLoopKeymapImportService imports keymap atomically with backup and verification", () =>
+    {
+        var dbPath = Path.Combine(tempRoot, "KeymapConfigs.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE key_map_configs_cache_official (key TEXT PRIMARY KEY, value0 TEXT, value1 TEXT);";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "CREATE TABLE key_map_screenshot (pkg_name TEXT, mode_id TEXT, solution_id TEXT, pic BLOB);";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "CREATE TABLE key_map_aux_setting (pkg_name TEXT PRIMARY KEY, tips INTEGER, remark INTEGER);";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO key_map_configs_cache_official (key, value0, value1) VALUES ('keymap_mode.unlogin.com.tencent.ig.5', '{\"modeId\":5,\"solutions\":{\"1\":{\"solutionId\":\"1\"}}}', '0');";
+            cmd.ExecuteNonQuery();
+        }
+        var file = Path.Combine(tempRoot, "ready.xml");
+        File.WriteAllText(file,
+            "<KeyMapFileData><Screenshot><RawData>AQIDBA==</RawData></Screenshot>" +
+            "<KeyMapSolution SolutionID=\"424242\" SolutionName=\"Pro Layout\"><Key/></KeyMapSolution></KeyMapFileData>");
+
+        var res = GameLoopKeymapImportService.ImportReadyKeymap(file, dbPath);
+        Assert(res.Success, $"Import failed: {res.Message}");
+        Assert(res.SolutionName == "Pro Layout", "Imported name mismatch");
+        Assert(File.Exists(dbPath + ".nitrotac.bak"), "Configs.db safety backup was not created");
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value0 FROM key_map_configs_cache_official WHERE key = 'keymap_mode.unlogin.com.tencent.ig.5';";
+            var modeJson = cmd.ExecuteScalar()?.ToString() ?? "";
+            Assert(modeJson.Contains("424242") && modeJson.Contains("\"1\""), "Solutions map must merge and keep existing entries");
+            cmd.CommandText = "SELECT COUNT(*) FROM key_map_screenshot WHERE pkg_name = 'com.tencent.ig' AND solution_id = '424242';";
+            Assert(Convert.ToInt32(cmd.ExecuteScalar()) == 1, "Screenshot row missing");
+        }
+    });
+
+    Check("StorageBackupService integrity check detects modified file content", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "verify-store"));
+        var svc = new StorageBackupService(store);
+        var src = Path.Combine(tempRoot, "verify-src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "data.bin"), "original-content");
+        var rec = svc.CreateBackupAsync(src, Path.Combine(tempRoot, "verify-backups"), "verify", "test").GetAwaiter().GetResult();
+        Assert(StorageBackupService.VerifyBackupIntegrity(rec), "Fresh backup should verify");
+        File.WriteAllText(Path.Combine(rec.BackupPath, "data.bin"), "tampered-content");
+        Assert(!StorageBackupService.VerifyBackupIntegrity(rec), "Modified file content must fail integrity check");
+    });
+
+    Check("BoostLabService.CleanCache refuses unsafe root folders", () =>
+    {
+        var unsafeDir = Path.Combine(tempRoot, "precious-data");
+        Directory.CreateDirectory(unsafeDir);
+        var file = Path.Combine(unsafeDir, "keep.txt");
+        File.WriteAllText(file, "keep");
+        var (deleted, _, _) = BoostLabService.CleanCache(unsafeDir);
+        Assert(deleted == 0 && File.Exists(file), "Unsafe folder must not be cleaned");
+    });
+
+    Check("Legacy DirectXPlus renderer normalizes to OpenGLPlus and never emits its own registry value", () =>
+    {
+        var dx = DisplayConfigService.MapGameLoop7RenderMode(RenderApi.DirectXPlus);
+        var ogl = DisplayConfigService.MapGameLoop7RenderMode(RenderApi.OpenGLPlus);
+        var vk = DisplayConfigService.MapGameLoop7RenderMode(RenderApi.Vulkan);
+        Assert(dx == ogl, "Legacy DirectXPlus must fall back to OpenGL (GameLoop 7 has no DirectX renderer)");
+        Assert(ogl != vk, "OpenGL and Vulkan values must be distinct");
+
+        var p = new DisplayProfile { RenderApi = RenderApi.DirectXPlus };
+        p.Normalize();
+        Assert(p.RenderApi == RenderApi.OpenGLPlus, $"Normalize must migrate DirectXPlus -> OpenGLPlus, got {p.RenderApi}");
+        Assert(PresetCatalog.DisplayPresets.All(preset => preset.RenderApi != RenderApi.DirectXPlus),
+            "No display preset may use the removed DirectX renderer");
+    });
+
+    Check("DisplayConfigService migrates stale saved profile to its preset geometry (HDR 2K)", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "stale-profile"));
+        var stale = """
+        {"id":"hdr-2k-120","name":"HDR 120 FPS · 2K","width":1920,"height":1080,"ipadViewMode":"off","lobbyFps":60,"matchFps":120,"lobbyGraphics":"Smooth","matchGraphics":"Smooth","renderApi":"OpenGLPlus","quality":"HD","inGameGraphicsTarget":"HDR","sceneScalePercent":100,"dpi":320,"antiAliasing":2,"fsrEnabled":true,"fsrSharpnessPercent":50,"contrastPercent":50,"saturationPercent":50,"overlayEnabled":true,"windowsHighPerfGpu":true}
+        """;
+        File.WriteAllText(store.GetPath("display_profile.json"), stale);
+
+        var svc = new DisplayConfigService(store);
+        var p = svc.LoadProfile();
+        Assert(p.Width == 2560 && p.Height == 1440, $"Stale HDR 2K profile must migrate to 2560x1440, got {p.Width}x{p.Height}");
+        Assert(p.RenderApi == RenderApi.Vulkan, $"Stale OpenGL+ must be rehydrated to the preset's Vulkan renderer, got {p.RenderApi}");
+        Assert(p.InGameGraphicsTarget == "HDR" && p.InGameFrameRateTarget == "Extreme+" && p.MatchFps == 120 && p.Quality == GraphicsQuality.HD,
+            "HDR target / Extreme+ / 120 FPS / HD lost during migration");
+
+        var resaved = store.Load("display_profile.json", () => new DisplayProfile());
+        Assert(resaved.SchemaVersion == DisplayProfile.CurrentSchemaVersion,
+            $"Migrated profile must be re-saved with current schema version, got {resaved.SchemaVersion}");
+    });
+
+    Check("GameLoopDetector.IsUsableOverride rejects empty/stale folders and accepts real installs", () =>
+    {
+        var stale = Path.Combine(tempRoot, "FakeGL2", "Application", "7.0.192.0");
+        Directory.CreateDirectory(Path.Combine(stale, "logs"));
+        Assert(!GameLoopDetector.IsUsableOverride(stale), "Folder without GameLoop executables must be rejected");
+        Assert(!GameLoopDetector.IsUsableOverride(Path.Combine(tempRoot, "does-not-exist")), "Missing folder must be rejected");
+
+        var real = Path.Combine(tempRoot, "FakeGL3", "Application", "7.0.209.0");
+        Directory.CreateDirectory(real);
+        File.WriteAllText(Path.Combine(real, "GameLoopEmulator.exe"), "stub");
+        Assert(GameLoopDetector.IsUsableOverride(real), "Folder containing GameLoopEmulator.exe must be accepted");
+    });
+
+    Check("GameLoopLogVerifier parses GameLoop 7 log and reports verified / warning", () =>
+    {
+        var logDir = Path.Combine(tempRoot, "FakeGL4", "logs");
+        Directory.CreateDirectory(logDir);
+        var logFile = Path.Combine(logDir, "GameLoopEmulator.log");
+        File.WriteAllText(logFile, "12-23 09:00:00.000 old session\n");
+        var install = new GameLoopInstallInfo { Detected = true, RootPath = Path.Combine(tempRoot, "FakeGL4") };
+        var found = GameLoopLogVerifier.FindLogFile(install);
+        Assert(found != null && found.EndsWith("GameLoopEmulator.log"), "Log file not found");
+
+        var offset = GameLoopLogVerifier.CaptureOffset(found);
+        File.AppendAllText(logFile,
+            "12-23 09:35:42.509 [1.1](info)[androws.maincontroller] [MainController::Init] [Msg]: setting graphic render_mode: opengl\n" +
+            "12-23 09:35:43.255 [1.1](info)[default] [androws::emulator::GetRenderType] [Msg]: render user setting is opengl. GetRenderType ret. using OpenGL\n" +
+            "12-23 09:35:52.472 [1.1](info)[androws.maincontroller] [Msg]: IsAppUseResolutionGear user_select_clarity is true,  clarity: 3\n" +
+            "12-23 09:35:52.472 [1.1](info)[androws.launchapp] [Msg]: create virtual display by grear: pkg_name [ com.tencent.ig ], width [ 1920 ], height [ 1080 ], dpi [ 320 ], dpi_scale [ 100 ], force_desktop_mode [ 0 ]  vm_screen_inch: 6.88  radio: 1.77778\n");
+
+        var snap = GameLoopLogVerifier.ParseNewContent(found!, offset ?? 0);
+        Assert(snap.Clarity == 3 && snap.Width == 1920 && snap.Height == 1080 && snap.Dpi == 320, "Virtual display parse mismatch");
+        Assert(snap.Renderer == "OpenGL", $"Renderer parse mismatch: {snap.Renderer}");
+
+        var okProfile = new DisplayProfile { Width = 1920, Height = 1080, RenderApi = RenderApi.OpenGLPlus };
+        var okMsg = GameLoopLogVerifier.VerifyAsync(install, okProfile, offset, rtl: false, timeoutMs: 500)
+            .GetAwaiter().GetResult();
+        Assert(okMsg.Contains("verified", StringComparison.OrdinalIgnoreCase), $"Expected verified message, got: {okMsg}");
+
+        var badProfile = new DisplayProfile { Width = 2560, Height = 1440, RenderApi = RenderApi.Vulkan };
+        var badMsg = GameLoopLogVerifier.VerifyAsync(install, badProfile, offset, rtl: false, timeoutMs: 500)
+            .GetAwaiter().GetResult();
+        Assert(badMsg.Contains("warning", StringComparison.OrdinalIgnoreCase), $"Expected warning message, got: {badMsg}");
+    });
+
+    Check("DisplayProfile in-game target/frame-rate normalizers match PUBG menu names", () =>
+    {
+        Assert(DisplayProfile.NormalizeInGameTarget("hdr") == "HDR", "case-insensitive HDR failed");
+        Assert(DisplayProfile.NormalizeInGameTarget("Super Smooth") == "Super Smooth", "Super Smooth failed");
+        Assert(DisplayProfile.NormalizeInGameTarget("extreme hdr") == "Extreme HDR", "Extreme HDR failed");
+        Assert(DisplayProfile.NormalizeInGameTarget("Ultra HD") == "Ultra HDR", "legacy Ultra HD alias failed");
+        Assert(DisplayProfile.NormalizeInGameTarget("nonsense") == "Auto", "invalid target must fall back to Auto");
+        Assert(DisplayProfile.NormalizeInGameFrameRateTarget("extreme+") == "Extreme+", "Extreme+ failed");
+        Assert(DisplayProfile.NormalizeInGameFrameRateTarget("ultra extreme") == "Ultra Extreme", "Ultra Extreme failed");
+        Assert(DisplayProfile.NormalizeInGameFrameRateTarget("Power Saving") == "Power Saving", "Power Saving failed");
+        Assert(DisplayProfile.NormalizeInGameFrameRateTarget("144") == "Auto", "invalid frame rate must fall back to Auto");
+        Assert(DisplayProfile.IsHighTierInGameTarget("HDR") && DisplayProfile.IsHighTierInGameTarget("Ultra HDR")
+            && DisplayProfile.IsHighTierInGameTarget("Extreme HDR"), "high-tier detection failed");
+        Assert(!DisplayProfile.IsHighTierInGameTarget("HD") && !DisplayProfile.IsHighTierInGameTarget("Auto"), "HD/Auto must not be high-tier");
+    });
+
+    Check("PresetCatalog in-game targets stay inside PUBG menu lists (HDR preset uses Vulkan)", () =>
+    {
+        foreach (var preset in PresetCatalog.DisplayPresets)
+        {
+            Assert(DisplayProfile.InGameGraphicsOptions.Contains(preset.InGameGraphicsTarget),
+                $"Preset {preset.Id} has invalid in-game graphics target: {preset.InGameGraphicsTarget}");
+            Assert(DisplayProfile.InGameFrameRateOptions.Contains(preset.InGameFrameRateTarget),
+                $"Preset {preset.Id} has invalid in-game frame rate target: {preset.InGameFrameRateTarget}");
+            Assert(preset.RenderApi != RenderApi.DirectXPlus, $"Preset {preset.Id} still uses legacy DirectXPlus");
+            Assert(preset.InGameGraphicsTarget != "Ultra HD", $"Preset {preset.Id} uses legacy Ultra HD label");
+        }
+        var hdr = PresetCatalog.DisplayPresets.First(p => p.Id == "hdr-2k-120");
+        Assert(hdr.RenderApi == RenderApi.Vulkan && hdr.InGameGraphicsTarget == "HDR" && hdr.InGameFrameRateTarget == "Extreme+",
+            "HDR preset must combine Vulkan + HDR + Extreme+");
+    });
+
+    Check("PcCheckService score is weighted by check importance", () =>
+    {
+        var checks = new List<NitroTac.Core.Models.HealthCheckItem>
+        {
+            new() { Id = "ram-total", Status = NitroTac.Core.Models.CheckStatus.Fail, Weight = 3 },
+            new() { Id = "mouse-accel", Status = NitroTac.Core.Models.CheckStatus.Pass, Weight = 1 }
+        };
+        var score = PcCheckService.CalculateScore(checks);
+        Assert(score == 40, $"Expected weighted score 40, got {score}");
+    });
+
+    Check("SessionGuard restores only tweaks it actually changed", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "guard-store"));
+        var journal = new NitroTac.Core.Models.SessionSnapshot
+        {
+            IsActive = true,
+            TimerChanged = true,
+            PowerPlanChanged = false,
+            OriginalPowerPlanGuid = null,
+            AppliedTweaks = ["1ms high-resolution Windows timer"]
+        };
+        store.Save("session_guard_journal.json", journal);
+        var guard = new SessionGuardService(store);
+        BoostLabService.SetHighResolutionTimer(true);
+        var summary = guard.StopAndRestore();
+        Assert(!guard.IsRunning && !BoostLabService.IsHighResolutionTimerActive, "Timer must be released on restore");
+        Assert(summary.Contains("system timer"), $"Unexpected restore summary: {summary}");
+        var after = guard.LoadPendingSession();
+        Assert(after is { Restored: true, IsActive: false }, "Journal not marked restored");
+    });
+
+    Check("ProcessRunner captures stdout/stderr and kills hung processes on timeout", () =>
+    {
+        var ok = ProcessRunner.Run("cmd.exe", "/c echo hello-nitro", 5000);
+        Assert(ok.Succeeded && ok.StdOut.Contains("hello-nitro"), $"stdout capture failed: {ok.Combined}");
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var timed = ProcessRunner.Run("cmd.exe", "/c ping -n 10 127.0.0.1 >nul", 400);
+        sw.Stop();
+        Assert(timed.TimedOut && !timed.Succeeded && timed.ExitCode == -2, $"Hung process must time out, got exit={timed.ExitCode}");
+        Assert(sw.ElapsedMilliseconds < 6000, $"Timeout kill took too long: {sw.ElapsedMilliseconds} ms");
+
+        var missing = ProcessRunner.Run("nitro-definitely-missing-binary.exe", "", 1000);
+        Assert(!missing.Succeeded && missing.ExitCode == -1 && !missing.TimedOut, "Missing executable must fail cleanly");
+    });
+
+    Check("GameLoopKeymapImportService seeds bundled keymap once on first install", () =>
+    {
+        var bundle = Path.Combine(tempRoot, "bundle", "com.tencent.ig.keymap.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(bundle)!);
+        File.WriteAllText(bundle, "<KeyMapFileData/>");
+        var target = Path.Combine(tempRoot, "seed-keymaps");
+        Assert(GameLoopKeymapImportService.SeedBundledKeymapIfNeeded(bundle, target), "First seed must copy the bundled keymap");
+        Assert(File.Exists(Path.Combine(target, GameLoopKeymapImportService.BundledKeymapFileName)), "Seeded keymap file missing");
+        Assert(!GameLoopKeymapImportService.SeedBundledKeymapIfNeeded(bundle, target), "Second seed must be a no-op");
+        Assert(!GameLoopKeymapImportService.SeedBundledKeymapIfNeeded(Path.Combine(tempRoot, "missing.xml"), Path.Combine(tempRoot, "seed2")),
+            "Missing bundle must not seed anything");
+    });
+
+    Check("GameLoopLogVerifier parses gl_extra_data injection and verifies/warns honestly", () =>
+    {
+        var installDir = Path.Combine(tempRoot, "FakeGL5");
+        var logDir = Path.Combine(installDir, "logs");
+        Directory.CreateDirectory(logDir);
+        var logFile = Path.Combine(logDir, "GameLoopEmulator.log");
+        File.WriteAllText(logFile,
+            "12-23 10:00:00.000 [1.1](info)[androws.launchapp] [Msg]: gl_extra_data: {\"contentscale\":\"1.55\",\"renderqualitylevel\":\"2\"}\n" +
+            "12-23 10:00:01.000 [1.1](info)[default] [Msg]: success quality=2, scale=1.55, fps=120\n" +
+            "12-23 10:00:02.000 [1.1](info)[androws.maincontroller] [Msg]: IsAppUseResolutionGear user_select_clarity is true,  clarity: 2\n" +
+            "12-23 10:00:03.000 [1.1](info)[androws.maincontroller] [Msg]: create virtual display by grear: pkg_name [ com.tencent.ig ], width [ 2560 ], height [ 1440 ], dpi [ 320 ], dpi_scale [ 100 ], force_desktop_mode [ 0 ]\n" +
+            "12-23 10:00:04.000 [1.1](info)[androws::emulator::GetRenderType] [Msg]: render user setting is vulkan. GetRenderType ret. using Vulkan\n");
+
+        var snap = GameLoopLogVerifier.ParseNewContent(logFile, 0);
+        Assert(snap.Clarity == 2 && snap.RenderQualityLevel == 2, $"clarity/renderqualitylevel parse mismatch: {snap}");
+        Assert(snap.ContentsScale is > 1.5 and < 1.6, $"contentscale parse mismatch: {snap}");
+        Assert(snap.GuestQuality == 2 && snap.GuestFps == 120 && snap.Renderer == "Vulkan", $"guest injection parse mismatch: {snap}");
+
+        var install = new GameLoopInstallInfo { Detected = true, RootPath = installDir };
+        var hdProfile = new DisplayProfile { Width = 2560, Height = 1440, RenderApi = RenderApi.Vulkan, Quality = GraphicsQuality.HD };
+        var okMsg = GameLoopLogVerifier.VerifyAsync(install, hdProfile, 0, rtl: false, timeoutMs: 300).GetAwaiter().GetResult();
+        Assert(okMsg.Contains("verified", StringComparison.OrdinalIgnoreCase), $"Expected verified message, got: {okMsg}");
+        Assert(okMsg.Contains("Active.sav", StringComparison.Ordinal), "Verification must state in-game Active.sav targeting is manual");
+
+        var smoothProfile = new DisplayProfile { Width = 2560, Height = 1440, RenderApi = RenderApi.Vulkan, Quality = GraphicsQuality.Smooth };
+        var warnMsg = GameLoopLogVerifier.VerifyAsync(install, smoothProfile, 0, rtl: false, timeoutMs: 300).GetAwaiter().GetResult();
+        Assert(warnMsg.Contains("warning", StringComparison.OrdinalIgnoreCase), $"Quality mismatch must warn, got: {warnMsg}");
+    });
+
+    Check("DisplayConfigService.PreviewDiff ignores removed no-op controls", () =>
+    {
+        var svc = new DisplayConfigService(new JsonStore(Path.Combine(tempRoot, "diff-store")));
+        var a = PresetCatalog.DisplayPresets.First(p => p.Id == "esports-1080p-120").Clone();
+        var b = a.Clone();
+        b.SceneScalePercent = 75;
+        b.FsrEnabled = !a.FsrEnabled;
+        b.FsrSharpnessPercent = 10;
+        b.ContrastPercent = 80;
+        b.SaturationPercent = 20;
+        var diffs = svc.PreviewDiff(a, b);
+        Assert(diffs.Count == 0, $"Removed controls must not produce diffs, got: {string.Join(", ", diffs.Select(d => d.Key))}");
+    });
+
+    Check("PresetCatalog has unique display preset ids", () =>
+    {
+        var ids = PresetCatalog.DisplayPresets.Select(p => p.Id).ToList();
+        Assert(ids.Count == ids.Distinct(StringComparer.OrdinalIgnoreCase).Count(), "Duplicate display preset ids found");
+    });
+
+    Check("SystemIntegrationService refuses to disable Windows Firewall", () =>
+    {
+        var (ok, msg) = SystemIntegrationService.SetFirewallPublicEnabled(false);
+        Assert(!ok, "Disabling Windows Firewall must always be refused");
+        Assert(msg.Contains("never disables", StringComparison.OrdinalIgnoreCase), $"Unexpected refusal message: {msg}");
+    });
+
+    Check("BoostLabService.IsHighPerformancePlan matches by GUID, not by localized name", () =>
+    {
+        Assert(BoostLabService.IsHighPerformancePlan(BoostLabService.HighPerformanceGuid, "High performance"), "High Performance GUID not recognized");
+        Assert(BoostLabService.IsHighPerformancePlan(BoostLabService.UltimatePerformanceGuid, "Ultimate Performance"), "Ultimate Performance GUID not recognized");
+        Assert(!BoostLabService.IsHighPerformancePlan(BoostLabService.BalancedGuid, "High performance"),
+            "Unknown GUID must not fall back to matching the display name");
+    });
+
+    Check("StorageBackupService.FastImport imports only manifest entries with post-copy verification", () =>
+    {
+        var svc = new StorageBackupService(new JsonStore(Path.Combine(tempRoot, "manifest-store")));
+        var src = Path.Combine(tempRoot, "manifest-src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "a.txt"), "alpha");
+        File.WriteAllText(Path.Combine(src, "b.txt"), "beta");
+        var rec = svc.CreateBackupAsync(src, Path.Combine(tempRoot, "manifest-bkp"), "Manifest", "test").GetAwaiter().GetResult();
+        File.WriteAllText(Path.Combine(rec.BackupPath, "unlisted.exe"), "must never be imported");
+        var dst = Path.Combine(tempRoot, "manifest-dst");
+        var (ok, count, msg) = svc.FastImportAsync(rec, dst).GetAwaiter().GetResult();
+        Assert(ok && count == 2, $"Manifest-only import failed: {msg}");
+        Assert(msg.Contains("SHA-256", StringComparison.OrdinalIgnoreCase), $"Missing post-copy verification note: {msg}");
+        Assert(!File.Exists(Path.Combine(dst, "unlisted.exe")), "Unlisted file must never be imported");
+        Assert(File.ReadAllText(Path.Combine(dst, "a.txt")) == "alpha", "Imported content mismatch");
+
+        var overlapOk = true;
+        var (overlapRes, _, _) = svc.FastImportAsync(rec, Path.Combine(rec.BackupPath, "sub")).GetAwaiter().GetResult();
+        overlapOk = !overlapRes;
+        Assert(overlapOk, "Importing into a folder inside the backup root must be refused");
+    });
+
+    Check("PubgSaveCodec reads synthetic GVAS and patches values in place", () =>
+    {
+        var save = BuildSave(2, 4, 2, 2, 1);
+        Assert(PubgSaveCodec.TryRead(save, out var values, out var err), "Read failed: " + err);
+        Assert(values!.BattleFps == 4 && values.BattleQuality == 2 && values.LobbyFps == 2 && values.LobbyQuality == 2 && values.AutoAdapts && values.HasSeparateConfig,
+            "Unexpected initial values: " + values);
+        var patch = PubgSaveCodec.Patch(save, 8, 8, 6, 6, clearAutoAdapt: true);
+        Assert(patch.Ok, "Patch failed: " + patch.Error);
+        Assert(patch.Changes.Count == 5, $"Expected 4 int changes + auto-adapt change, got {patch.Changes.Count}: {string.Join(", ", patch.Changes)}");
+        Assert(patch.Data.Length == save.Length, "Patch must not change file length");
+        Assert(PubgSaveCodec.TryRead(patch.Data, out var after, out err), "Read-back failed: " + err);
+        Assert(after!.BattleFps == 8 && after.BattleQuality == 6 && after.LobbyQuality == 6 && !after.AutoAdapts, "Patched values wrong: " + after);
+        var diffBytes = save.Where((b, i) => b != patch.Data[i]).Count();
+        Assert(diffBytes == 5, $"Only the 4 ints + auto-adapt byte should differ, got {diffBytes} differing bytes");
+        var unchanged = PubgSaveCodec.Patch(BuildSave(8, 8, 6, 6, 0), 8, 8, 6, 6, true);
+        Assert(unchanged.Ok && unchanged.Changes.Count == 0, "Identical values must yield zero changes");
+    });
+
+    Check("PubgSaveCodec rejects bad input, out-of-range and ambiguous saves", () =>
+    {
+        Assert(!PubgSaveCodec.TryRead("not a save"u8.ToArray(), out _, out var e1) && e1.Contains("GVAS"), "Non-GVAS should be rejected");
+        var save = BuildSave(2, 4, 2, 2, 0);
+        Assert(!PubgSaveCodec.Patch(save, 9, null, null, null, false).Ok, "Frame rate 9 must be rejected");
+        Assert(!PubgSaveCodec.Patch(save, null, null, 8, null, false).Ok, "Quality 8 must be rejected");
+        Assert(!PubgSaveCodec.Patch(save, 0, null, null, null, false).Ok, "Frame rate 0 must be rejected");
+        var missing = new byte[] { (byte)'G', (byte)'V', (byte)'A', (byte)'S', 0, 0, 0, 0, 1, 2, 3 };
+        Assert(!PubgSaveCodec.TryRead(missing, out _, out var e2) && e2.Contains("has not saved"), "Missing property should be reported as not saved: " + e2);
+        var dup = BuildSave(2, 4, 2, 2, 0).Concat(BuildProp("BattleFPS", "IntProperty", BitConverter.GetBytes(6))).ToArray();
+        Assert(!PubgSaveCodec.TryRead(dup, out _, out var e3) && e3.Contains("multiple"), "Duplicate record must be rejected: " + e3);
+    });
+
+    Check("PubgGraphicsTierCatalog maps labels, validates ranges and warns on heavy combos", () =>
+    {
+        Assert(PubgGraphicsTierCatalog.FindQuality("Ultra HDR")?.Value == 6, "Ultra HDR -> 6");
+        Assert(PubgGraphicsTierCatalog.FindQuality("Ultra HD")?.Value == 6, "Ultra HD alias -> 6");
+        Assert(PubgGraphicsTierCatalog.FindQuality("Extreme HDR")?.Value == 7, "Extreme HDR -> 7");
+        Assert(PubgGraphicsTierCatalog.FindQuality("Auto") == null, "Auto is not a numeric tier");
+        Assert(PubgGraphicsTierCatalog.FindFrame("120 FPS")?.Value == 8, "120 FPS alias -> 8");
+        Assert(PubgGraphicsTierCatalog.FindFrame("Ultra Extreme")?.Value == 8, "Ultra Extreme -> 8");
+        Assert(PubgGraphicsTierCatalog.FindFrame("90 FPS")?.Value == 6, "90 FPS alias -> 6");
+        Assert(PubgGraphicsTierCatalog.FindFrame("Auto") == null, "Auto frame target must be rejected");
+        Assert(!PubgGraphicsTierCatalog.IsInRange(0, 8) && !PubgGraphicsTierCatalog.IsInRange(8, 8) && !PubgGraphicsTierCatalog.IsInRange(7, 1) &&
+               PubgGraphicsTierCatalog.IsInRange(1, 2) && PubgGraphicsTierCatalog.IsInRange(7, 8), "Range validation wrong");
+        var heavy = PubgGraphicsTierCatalog.CompatibilityWarnings(6, 8, emulatorFpsCap: 60, emulatorVulkan: false);
+        Assert(heavy.Count >= 3, "Expected Vulkan + device profile + cap + heavy warnings: " + string.Join(" | ", heavy));
+        var light = PubgGraphicsTierCatalog.CompatibilityWarnings(2, 4, emulatorFpsCap: 60, emulatorVulkan: false);
+        Assert(light.Count == 0, "Balanced combo should not warn: " + string.Join(" | ", light));
+    });
+
+    var baseKeymapPath = FindBundledBaseKeymap();
+    var baseTemplate = GameLoopKeymapTransform.LoadTemplate(baseKeymapPath);
+
+    Check("PerspectiveProfileCatalog exposes iPad/Normal/Competitive profiles with GameLoop aspect compatibility", () =>
+    {
+        Assert(PerspectiveProfileCatalog.Categories.SequenceEqual(new[] { PerspectiveCategory.Ipad, PerspectiveCategory.Normal, PerspectiveCategory.Competitive }),
+            "Category order must be iPad, Normal, Competitive");
+        var expected = new Dictionary<PerspectiveCategory, (int W, int H)[]>
+        {
+            [PerspectiveCategory.Ipad] = [(1440, 1080), (1600, 1200), (1920, 1440), (2048, 1536), (1720, 1440), (1920, 1200), (2560, 1600)],
+            [PerspectiveCategory.Normal] = [(1280, 720), (1600, 900), (1920, 1080), (2340, 1080), (2400, 1080), (2560, 1440), (2560, 1080)],
+            [PerspectiveCategory.Competitive] = [(1280, 960), (1440, 1080), (1600, 1200), (1720, 1080), (1720, 1440), (1920, 1080)]
+        };
+        foreach (var (category, dims) in expected)
+        {
+            var actual = PerspectiveProfileCatalog.InCategory(category).Select(p => (p.Width, p.Height)).ToList();
+            Assert(actual.Count == dims.Length && actual.SequenceEqual(dims), $"{category} profiles mismatch: {string.Join(", ", actual)}");
+        }
+        Assert(PerspectiveProfileCatalog.All.Count == 20, $"Expected 20 fixed profiles, got {PerspectiveProfileCatalog.All.Count}");
+        Assert(PerspectiveProfileCatalog.All.Select(p => p.Id).Distinct().Count() == 20, "Profile ids must be unique");
+        Assert(PerspectiveProfileCatalog.All.All(p => !p.IsCustom && !string.IsNullOrWhiteSpace(p.Name) && !string.IsNullOrWhiteSpace(p.AspectLabel)), "Every fixed profile needs a name and aspect label");
+        Assert(PerspectiveProfileCatalog.CategoryKey(PerspectiveCategory.Ipad) == "Input.CategoryIpad" &&
+               PerspectiveProfileCatalog.CategoryKey(PerspectiveCategory.Normal) == "Input.CategoryNormal" &&
+               PerspectiveProfileCatalog.CategoryKey(PerspectiveCategory.Competitive) == "Input.CategoryCompetitive", "Category keys wrong");
+
+        var ipad43 = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        Assert(ipad43.AspectLabel == "4:3" && ipad43.GameLoopAspectId == "ipad-4-3" && ipad43.GameLoopAspectSupported, "1440x1080 must map to iPad 4:3");
+        Assert(PerspectiveProfileCatalog.FindById("ipad-2560x1600")!.GameLoopAspectId == "tablet-16-10", "2560x1600 must map to 16:10 tablet");
+        Assert(PerspectiveProfileCatalog.FindById("ipad-1920x1200")!.GameLoopAspectId == "tablet-16-10", "1920x1200 must map to 16:10");
+        var iPad1720x1440 = PerspectiveProfileCatalog.FindById("ipad-1720x1440")!;
+        Assert(!iPad1720x1440.GameLoopAspectSupported && iPad1720x1440.GameLoopAspectId == null, "1720x1440 has no GameLoop aspect preset");
+        Assert(PerspectiveProfileCatalog.FindById("normal-1920x1080")!.GameLoopAspectId == "off", "1920x1080 must map to 16:9 off");
+        Assert(PerspectiveProfileCatalog.FindById("normal-2560x1440")!.GameLoopAspectId == "off", "2560x1440 must map to 16:9 off");
+        Assert(PerspectiveProfileCatalog.FindById("normal-2560x1080")!.GameLoopAspectId == "ultrawide-21-9", "2560x1080 must map to ultrawide 21:9");
+        Assert(PerspectiveProfileCatalog.FindById("normal-2340x1080")!.GameLoopAspectId == null &&
+               PerspectiveProfileCatalog.FindById("normal-2400x1080")!.GameLoopAspectId == null, "2340x1080 and 2400x1080 have no GameLoop aspect preset");
+        var comp1720 = PerspectiveProfileCatalog.FindById("comp-1720x1080")!;
+        Assert(comp1720.AspectLabel == "16:10" && comp1720.GameLoopAspectId == "tablet-16-10", "1720x1080 must resolve to 16:10");
+        Assert(PerspectiveProfileCatalog.FindById("comp-1280x960")!.GameLoopAspectId == "ipad-4-3", "1280x960 must map to 4:3");
+
+        Assert(PerspectiveProfileCatalog.ForSize(1920, 1080).Id == "normal-1920x1080", "ForSize must prefer Normal category");
+        Assert(PerspectiveProfileCatalog.ForSize(1440, 1080).Id == "ipad-1440x1080", "ForSize must prefer iPad over Competitive");
+        Assert(PerspectiveProfileCatalog.ForSize(1600, 900).Id == "normal-1600x900", "ForSize normal wrong");
+        var unknown = PerspectiveProfileCatalog.ForSize(900, 700);
+        Assert(unknown.IsCustom && unknown.Id == "custom" && PerspectiveProfileCatalog.StorageKey(unknown) == "custom-900x700", "Unknown size must be custom");
+        var clamped = PerspectiveProfileCatalog.Custom(99999, 10);
+        Assert(clamped.Width == 3840 && clamped.Height == 576 && PerspectiveProfileCatalog.StorageKey(clamped) == "custom-3840x576", "Custom clamping wrong");
+        Assert(PerspectiveProfileCatalog.FindById("custom-1600x900")?.Dimensions == "1600×900", "FindById must resolve custom-WxH ids");
+        Assert(GameLoopDisplayMapping.AspectIdForRatio(3.0 / 2.0) == "ipad-pro-11", "3:2 must map to iPad Pro 11");
+    });
+
+    Check("GL FINAL ready layouts keep all 59 buttons, stack intentional keys and adapt per aspect", () =>
+    {
+        var points = GameLoopKeymapTransform.ExtractPoints(baseTemplate.SolutionXml);
+        Assert(points.Count == 59, $"Expected 59 GL FINAL bindings, got {points.Count}");
+        Assert(points.Select(p => p.Index).SequenceEqual(Enumerable.Range(0, 59)), "Point indices must be sequential");
+        Assert(points.All(p => !string.IsNullOrWhiteSpace(p.KeyLabel) && !string.IsNullOrWhiteSpace(p.ActionName)), "Every key needs a label and action");
+        Assert(points.Any(p => p.KeyLabel == "LMB") && points.Any(p => p.KeyLabel == "RMB") && points.Any(p => p.KeyLabel == "WASD") &&
+               points.Any(p => p.KeyLabel == "SPC") && points.Any(p => p.KeyLabel == "DRV"), "Expected mouse/keyboard labels missing from template");
+
+        var p1080 = PerspectiveProfileCatalog.FindById("normal-1920x1080")!;
+        var l1080 = PerspectiveKeymapCatalog.CreateReady(p1080, baseTemplate);
+        Assert(l1080.Bindings.Count == 59 && l1080.ProfileId == "normal-1920x1080" && l1080.ResolutionWidth == 1920 && l1080.ResolutionHeight == 1080, "Ready layout metadata wrong");
+        Assert(l1080.Name == "GL FINAL · 1920×1080" && l1080.Id == "ready-normal-1920x1080", "Ready layout name/id wrong");
+        Assert(l1080.Bindings.Select(b => b.Id).SequenceEqual(Enumerable.Range(0, 59).Select(i => $"p{i}")), "Binding ids must be p0..p58");
+        for (var i = 0; i < 59; i++)
+        {
+            Assert(Math.Abs(l1080.Bindings[i].XPercent - points[i].X * 100) < 0.011 &&
+                   Math.Abs(l1080.Bindings[i].YPercent - points[i].Y * 100) < 0.011, $"16:9 layout must equal GL FINAL base at pin {i}");
+        }
+        Assert(l1080.Bindings.All(b => b.SizePercent is >= KeymapLayoutEngine.MinSizePercent and <= KeymapLayoutEngine.MaxSizePercent), "SizePercent out of range");
+        KeymapLayoutEngine.ClampPins(l1080);
+        Assert(l1080.Bindings.All(b => b.XPercent is >= 0.4 and <= 99.6 && b.YPercent is >= 0.4 and <= 99.6), "1080p ready layout coordinates out of range");
+        var distinctPositions = l1080.Bindings.Select(b => $"{b.XPercent:F2}:{b.YPercent:F2}").Distinct().Count();
+        Assert(distinctPositions < l1080.Bindings.Count, "Stacked GL FINAL keys must stay stacked");
+
+        Assert(Math.Abs(GameLoopKeymapTransform.MapX(0, 4.0 / 3)) < 1e-9 && Math.Abs(GameLoopKeymapTransform.MapX(1, 4.0 / 3) - 1) < 1e-9, "Edges must stay anchored");
+        Assert(Math.Abs(GameLoopKeymapTransform.MapX(0.5, 4.0 / 3) - 0.5) < 1e-9, "Center must stay fixed");
+        Assert(Math.Abs(GameLoopKeymapTransform.MapX(0.37, 16.0 / 9) - 0.37) < 1e-12, "16:9 must be an identity transform");
+        Assert(GameLoopKeymapTransform.MapX(0.25, 4.0 / 3) > 0.25 && GameLoopKeymapTransform.MapX(0.75, 4.0 / 3) < 0.75,
+            "Narrow 4:3 must pull interior keys toward the center");
+        Assert(GameLoopKeymapTransform.MapX(0.25, 2560.0 / 1080.0) < 0.25 && GameLoopKeymapTransform.MapX(0.75, 2560.0 / 1080.0) > 0.75,
+            "Ultrawide must spread interior keys outward");
+
+        var p43 = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        var l43 = PerspectiveKeymapCatalog.CreateReady(p43, baseTemplate);
+        var movedTowardCenter = 0;
+        for (var i = 0; i < 59; i++)
+        {
+            var b43 = l43.Bindings[i];
+            var b169 = l1080.Bindings[i];
+            if (b169.XPercent is > 15 and < 45 && b43.XPercent > b169.XPercent) movedTowardCenter++;
+            Assert(Math.Abs(b43.YPercent - b169.YPercent) < 0.0001, "Aspect adaptation must not change Y");
+        }
+        Assert(movedTowardCenter >= 3, "4:3 layout must adapt interior X positions");
+        Assert(l43.Bindings.Count == 59 && l43.Bindings.All(b => b.XPercent is >= 0.4 and <= 99.6 && b.YPercent is >= 0.4 and <= 99.6), "4:3 ready layout invalid");
+
+        var signatures = new HashSet<string>();
+        foreach (var profile in PerspectiveProfileCatalog.All)
+        {
+            var layout = PerspectiveKeymapCatalog.CreateReady(profile, baseTemplate);
+            KeymapLayoutEngine.ClampPins(layout);
+            Assert(layout.Bindings.Count == 59, $"{profile.Id}: expected 59 bindings");
+            Assert(layout.Bindings.All(b => b.XPercent is >= 0.4 and <= 99.6 && b.YPercent is >= 0.4 and <= 99.6), $"{profile.Id}: pin coordinates out of range");
+            Assert(layout.Bindings.All(b => b.SizePercent is >= KeymapLayoutEngine.MinSizePercent and <= KeymapLayoutEngine.MaxSizePercent), $"{profile.Id}: size out of range");
+            signatures.Add(string.Join("|", layout.Bindings.Select(b => $"{b.XPercent:F2}:{b.YPercent:F2}")));
+        }
+        // Coordinates are canvas percentages, so 8 distinct aspect shapes cover the 20 fixed profiles.
+        Assert(signatures.Count == 8, $"Expected 8 unique aspect shapes across 20 profiles, got {signatures.Count}");
+        var sameShape = PerspectiveKeymapCatalog.CreateReady(PerspectiveProfileCatalog.FindById("comp-1920x1080")!, baseTemplate);
+        Assert(sameShape.Bindings.Zip(l1080.Bindings, (a, b) => Math.Abs(a.XPercent - b.XPercent) < 1e-9 && Math.Abs(a.YPercent - b.YPercent) < 1e-9).All(x => x),
+            "Profiles with the same aspect must share the same canvas shape distribution");
+        var otherShape = PerspectiveKeymapCatalog.CreateReady(PerspectiveProfileCatalog.FindById("ipad-2560x1600")!, baseTemplate);
+        Assert(otherShape.Bindings.Zip(l1080.Bindings, (a, b) => Math.Abs(a.XPercent - b.XPercent) > 0.01).Any(x => x),
+            "Different aspects must produce different distributions");
+    });
+
+    Check("GameLoopKeymapTransform rewrites solution header, transforms normalized coords and leaves relative attributes untouched", () =>
+    {
+        static string AttrSeq(string xml, string attr) =>
+            string.Join("|", System.Text.RegularExpressions.Regex.Matches(xml, $@"\b{attr}=""([^""]*)""").Select(m => m.Groups[1].Value));
+        static List<string> NumTokens(string xml, string attr)
+        {
+            var list = new List<string>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(xml, $@"{attr}=""([^""]*)"""))
+                foreach (System.Text.RegularExpressions.Match n in System.Text.RegularExpressions.Regex.Matches(m.Groups[1].Value, @"-?\d+(?:\.\d+)?"))
+                    list.Add(n.Value);
+            return list;
+        }
+
+        var p1080 = PerspectiveProfileCatalog.FindById("normal-1920x1080")!;
+        var transformed169 = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, p1080, null, out var id169, out var name169);
+        Assert(id169 == GameLoopKeymapTransform.SolutionIdFor(p1080) && name169 == "GL FINAL 1920x1080", "Solution id/name wrong");
+        Assert(long.TryParse(id169, out _) && id169 != GameLoopKeymapTransform.BaseSolutionId, "Solution id must be numeric and distinct from base");
+        Assert(id169 != GameLoopKeymapTransform.SolutionIdFor(PerspectiveProfileCatalog.FindById("comp-1920x1080")!), "Distinct profiles need distinct solution ids");
+        Assert(transformed169.Contains($"SolutionName=\"{name169}\""), "Header SolutionName not rewritten");
+        Assert(transformed169.Contains($"SolutionID=\"{{&quot;id&quot;:&quot;{id169}&quot;,&quot;type&quot;:0}}\""), "Header SolutionID not rewritten");
+
+        var basePoints = GameLoopKeymapTransform.ExtractPoints(baseTemplate.SolutionXml);
+        var outPoints = GameLoopKeymapTransform.ExtractPoints(transformed169);
+        Assert(outPoints.Count == 59, "Transformed XML must keep 59 elements");
+        for (var i = 0; i < 59; i++)
+            Assert(Math.Abs(outPoints[i].X - basePoints[i].X) < 1e-5 && Math.Abs(outPoints[i].Y - basePoints[i].Y) < 1e-5,
+                $"16:9 transform must be identity at point {i}");
+
+        foreach (var attr in new[] { "Sensi_X", "Sensi_Y", "Center_X", "Center_Y", "WidthRatio", "HeightRatio", "MoveRadius", "MoveRange", "Cancel_X", "Cancel_Y", "Offset", "Click_Offset" })
+            Assert(AttrSeq(baseTemplate.SolutionXml, attr) == AttrSeq(transformed169, attr), $"Relative attribute {attr} must stay untouched");
+        foreach (var attr in new[] { "MacroInst", "KeyMouseSlidePoints" })
+        {
+            var b = NumTokens(baseTemplate.SolutionXml, attr);
+            var t = NumTokens(transformed169, attr);
+            Assert(b.Count > 0 && b.Count == t.Count, $"{attr} numeric token count changed");
+            for (var i = 0; i < b.Count; i++)
+                Assert(Math.Abs(double.Parse(b[i], System.Globalization.CultureInfo.InvariantCulture) - double.Parse(t[i], System.Globalization.CultureInfo.InvariantCulture)) < 1e-5,
+                    $"{attr} token {i} changed at 16:9");
+        }
+
+        var p43 = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        var transformed43 = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, p43, null, out var id43, out _);
+        var layout43 = PerspectiveKeymapCatalog.CreateReady(p43, baseTemplate);
+        var points43 = GameLoopKeymapTransform.ExtractPoints(transformed43);
+        for (var i = 0; i < 59; i++)
+        {
+            Assert(Math.Abs(points43[i].X * 100 - layout43.Bindings[i].XPercent) < 0.02 &&
+                   Math.Abs(points43[i].Y * 100 - layout43.Bindings[i].YPercent) < 0.02,
+                $"Transformed XML must match ready layout coords at pin {i}");
+        }
+        Assert(points43.Zip(basePoints, (a, b) => Math.Abs(a.X - b.X) > 0.001).Count() >= 10, "4:3 transform must move interior X coordinates");
+        Assert(AttrSeq(transformed43, "MacroInst") != AttrSeq(baseTemplate.SolutionXml, "MacroInst"), "MacroInst normalized points must be adapted for 4:3");
+        Assert(AttrSeq(transformed43, "Sensi_X") == AttrSeq(baseTemplate.SolutionXml, "Sensi_X"), "Sensi_X must stay untouched for 4:3");
+        Assert(id43 == GameLoopKeymapTransform.SolutionIdFor(p43) && id43 != id169, "4:3 solution id wrong");
+
+        var custom43 = PerspectiveKeymapCatalog.CreateReady(p43, baseTemplate);
+        var k = Array.FindIndex(custom43.Bindings.ToArray(), b => b.XPercent is > 20 and < 80);
+        Assert(k >= 0, "No interior pin found");
+        var pin = custom43.Bindings[k];
+        var newX = pin.XPercent < 50 ? pin.XPercent + 3 : pin.XPercent - 3;
+        var newY = pin.YPercent < 50 ? pin.YPercent + 2 : pin.YPercent - 2;
+        pin.XPercent = newX;
+        pin.YPercent = newY;
+        var overrides = GameLoopKeymapTransform.ToOverrides(layout43, custom43);
+        Assert(overrides.Count == 1 && overrides[0].Index == k, $"Expected one override for pin {k}, got {overrides.Count}");
+        var transformedOverride = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, p43, overrides, out _, out _);
+        var ovPoints = GameLoopKeymapTransform.ExtractPoints(transformedOverride);
+        Assert(Math.Abs(ovPoints[k].X * 100 - newX) < 0.01 && Math.Abs(ovPoints[k].Y * 100 - newY) < 0.01,
+            "Override did not move the selected pin element");
+        Assert(Math.Abs(ovPoints[(k + 1) % 59].X * 100 - layout43.Bindings[(k + 1) % 59].XPercent) < 0.02, "Override must not move other pins");
+    });
+
+    Check("GameLoopKeymapProfileService applies every profile keymap and only supported aspects", () =>
+    {
+        foreach (var profile in PerspectiveProfileCatalog.All)
+        {
+            var db = CreateKeymapTestDb(Path.Combine(tempRoot, "profile-dbs", profile.Id + ".db"));
+            var dataDir = Path.Combine(tempRoot, "profile-data", profile.Id);
+            var svc = new GameLoopKeymapProfileService(db, dataDir, baseKeymapPath);
+            var res = svc.Apply(profile);
+            Assert(res.Success && res.GameLoopApplied, $"{profile.Id}: apply failed: {res.Message}");
+            Assert(res.PinCount == 59 && res.SolutionId == GameLoopKeymapTransform.SolutionIdFor(profile), $"{profile.Id}: wrong pin count/solution id");
+            Assert(res.AspectApplied == profile.GameLoopAspectSupported, $"{profile.Id}: AspectApplied mismatch ({res.AspectApplied})");
+            if (profile.GameLoopAspectSupported)
+                Assert(res.Message.Contains("verified", StringComparison.OrdinalIgnoreCase), $"{profile.Id}: supported aspect message should mention verification: {res.Message}");
+            else
+                Assert(res.Message.Contains("no GameLoop preset", StringComparison.OrdinalIgnoreCase), $"{profile.Id}: unsupported aspect note missing: {res.Message}");
+
+            var dataKey = GameLoopKeymapTransform.KeymapDataKeyPrefix + res.SolutionId;
+            var stored = ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", dataKey));
+            var expected = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, profile, null, out _, out _);
+            Assert(stored == expected, $"{profile.Id}: stored XML differs from expected transform");
+
+            var modeJson = System.Text.Json.Nodes.JsonNode.Parse(ReadDbScalar(db,
+                "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", GameLoopKeymapTransform.ModeKey)))!.AsObject();
+            Assert(modeJson["lastSolutionId"]!.GetValue<string>() == res.SolutionId &&
+                   modeJson["lastSolutionIdType"]!["id"]!.GetValue<string>() == res.SolutionId, $"{profile.Id}: keymap_mode not switched");
+            Assert(modeJson["solutions"]!.AsObject()[res.SolutionId]!["solutionName"]!.GetValue<string>() == res.SolutionName, $"{profile.Id}: solution name not stored");
+            Assert(modeJson["solutions"]!.AsObject().ContainsKey(GameLoopKeymapTransform.BaseSolutionId), $"{profile.Id}: original solution entry was deleted");
+            Assert(modeJson["modeId"]!.GetValue<int>() == 5, $"{profile.Id}: modeId changed");
+            Assert(ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", GameLoopKeymapTransform.LastModeKey)) == "5", $"{profile.Id}: lastmodeid wrong");
+            Assert(ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k",
+                    ("$k", GameLoopKeymapTransform.KeymapDataKeyPrefix + GameLoopKeymapTransform.BaseSolutionId)) == "ORIGINAL_XML",
+                $"{profile.Id}: original base keymap row must stay untouched");
+            Assert(ReadDbScalar(db, "SELECT COUNT(*) FROM key_map_screenshot WHERE pkg_name = 'com.tencent.ig' AND mode_id = '5' AND solution_id = $s",
+                    ("$s", res.SolutionId)) == "1", $"{profile.Id}: screenshot row missing");
+            Assert(ReadDbScalar(db, "SELECT tips FROM key_map_aux_setting WHERE pkg_name = 'com.tencent.ig'") == "1", $"{profile.Id}: aux tips not enabled");
+            Assert(File.Exists(db + ".nitrotac.bak"), $"{profile.Id}: db safety backup missing");
+            Assert(svc.ReadAppliedProfileId() == profile.Id, $"{profile.Id}: applied profile record missing");
+            Assert(File.Exists(Path.Combine(dataDir, "keymap_gameloop_original.json")), $"{profile.Id}: original keymap backup missing");
+
+            var localJson = System.Text.Json.Nodes.JsonNode.Parse(ReadDbScalar(db,
+                "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'"))!.AsObject();
+            var (expAspect, expSelect) = profile.GameLoopAspectSupported ? GameLoopDisplayMapping.AspectFor(profile.GameLoopAspectId) : (5, false);
+            Assert(localJson["aspect_ratio"]!.GetValue<int>() == expAspect && localJson["user_select_aspect_ratio"]!.GetValue<bool>() == expSelect,
+                $"{profile.Id}: aspect mismatch: {localJson.ToJsonString()}");
+            Assert(localJson["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && localJson["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1440 &&
+                   localJson["frame_rate"]!.GetValue<int>() == 120 && localJson["clarity"]!.GetValue<int>() == 2 &&
+                   localJson["resolution"]![0]!.GetValue<int>() == 0 && localJson["resolution"]![1]!.GetValue<int>() == 0,
+                $"{profile.Id}: profile apply must never touch resolution, clarity or frame rate: {localJson.ToJsonString()}");
+            Assert(ReadDbScalar(db, "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.smk'") == "<root>ORIGINAL_KEYS</root>", $"{profile.Id}: unrelated config touched");
+        }
+    });
+
+    Check("GameLoopKeymapProfileService keeps one original backup, honors custom edits and restores everything", () =>
+    {
+        var db = CreateKeymapTestDb(Path.Combine(tempRoot, "profile-restore.db"));
+        var dataDir = Path.Combine(tempRoot, "profile-restore-data");
+        var svc = new GameLoopKeymapProfileService(db, dataDir, baseKeymapPath);
+        var profile = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+
+        var res1 = svc.Apply(profile);
+        Assert(res1.Success && res1.AspectApplied, "First apply failed: " + res1.Message);
+        var backupPath = Path.Combine(dataDir, "keymap_gameloop_original.json");
+        var backupText = File.ReadAllText(backupPath);
+        Assert(backupText.Contains(GameLoopKeymapTransform.BaseSolutionId) && backupText.Contains("\"aspectRatio\":5"), "Original backup content wrong: " + backupText);
+
+        var layout = PerspectiveKeymapCatalog.CreateReady(profile, baseTemplate);
+        KeymapLayoutEngine.ClampPins(layout);
+        var k = Array.FindIndex(layout.Bindings.ToArray(), b => b.XPercent is > 20 and < 80);
+        var newX = layout.Bindings[k].XPercent < 50 ? layout.Bindings[k].XPercent + 4 : layout.Bindings[k].XPercent - 4;
+        var newY = layout.Bindings[k].YPercent < 50 ? layout.Bindings[k].YPercent + 3 : layout.Bindings[k].YPercent - 3;
+        layout.Bindings[k].XPercent = newX;
+        layout.Bindings[k].YPercent = newY;
+        var res2 = svc.Apply(profile, layout);
+        Assert(res2.Success && res2.SolutionId == res1.SolutionId, "Second apply failed: " + res2.Message);
+        Assert(File.ReadAllText(backupPath) == backupText, "Original backup must never be overwritten by later applies");
+        var stored = ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k",
+            ("$k", GameLoopKeymapTransform.KeymapDataKeyPrefix + res2.SolutionId));
+        var pts = GameLoopKeymapTransform.ExtractPoints(stored);
+        Assert(Math.Abs(pts[k].X * 100 - newX) < 0.02 && Math.Abs(pts[k].Y * 100 - newY) < 0.02, "Custom edit was not written into Configs.db");
+
+        var restore = svc.RestoreOriginal();
+        Assert(restore.Success, "Restore failed: " + restore.Message);
+        var modeJson = System.Text.Json.Nodes.JsonNode.Parse(ReadDbScalar(db,
+            "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", GameLoopKeymapTransform.ModeKey)))!.AsObject();
+        Assert(modeJson["lastSolutionId"]!.GetValue<string>() == GameLoopKeymapTransform.BaseSolutionId, "Restore must return active keymap to GL FINAL base");
+        Assert(modeJson["solutions"]!.AsObject().Count == 1 && modeJson["solutions"]!.AsObject().ContainsKey(GameLoopKeymapTransform.BaseSolutionId),
+            "Restore must return the original solutions map");
+        Assert(ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", GameLoopKeymapTransform.LastModeKey)) == "5", "Restore must keep mode 5");
+        var localJson = System.Text.Json.Nodes.JsonNode.Parse(ReadDbScalar(db,
+            "SELECT value FROM configs WHERE key = 'androws.com.tencent.ig.local_user_config'"))!.AsObject();
+        Assert(localJson["aspect_ratio"]!.GetValue<int>() == 5 && !localJson["user_select_aspect_ratio"]!.GetValue<bool>(), "Restore must bring back original aspect");
+        Assert(localJson["landscape_render_wnd_size"]![0]!.GetValue<int>() == 2560 && localJson["landscape_render_wnd_size"]![1]!.GetValue<int>() == 1440 &&
+               localJson["frame_rate"]!.GetValue<int>() == 120 && localJson["clarity"]!.GetValue<int>() == 2, "Restore must not touch resolution/clarity/frame rate");
+        Assert(File.Exists(backupPath), "Restore must keep the backup file");
+        Assert(!File.Exists(Path.Combine(dataDir, "keymap_applied_profile.json")) && svc.ReadAppliedProfileId() == null, "Applied profile record must be cleared after restore");
+        Assert(svc.RestoreOriginal().Success, "Restore from the kept backup should remain repeatable");
+    });
+
+    Check("GameLoopKeymapProfileService reports missing Configs.db without claiming success", () =>
+    {
+        var dataDir = Path.Combine(tempRoot, "missing-db-data");
+        var svc = new GameLoopKeymapProfileService(Path.Combine(tempRoot, "does-not-exist.db"), dataDir, baseKeymapPath);
+        var p = PerspectiveProfileCatalog.ForSize(1440, 1080);
+        var res = svc.Apply(p);
+        Assert(!res.Success && !res.GameLoopApplied && !res.AspectApplied, "Missing DB must not report success");
+        Assert(res.PinCount == 59 && res.Message.Contains("not found", StringComparison.OrdinalIgnoreCase), "Missing DB message wrong: " + res.Message);
+        Assert(svc.ReadAppliedProfileId() == null && !File.Exists(Path.Combine(dataDir, "keymap_gameloop_original.json")), "Missing DB must not write applied record/backup");
+        Assert(!svc.RestoreOriginal().Success, "Restore without backup must fail");
+    });
+
+    Check("MouseAndKeymapService keeps independent per-profile layouts, backup and revert", () =>
+    {
+        var svc = new MouseAndKeymapService(new JsonStore(Path.Combine(tempRoot, "profile-keymaps")), baseKeymapPath);
+        var activeBefore = svc.LoadActiveKeymap();
+        var p1080 = PerspectiveProfileCatalog.FindById("normal-1920x1080")!;
+        var pComp1080 = PerspectiveProfileCatalog.FindById("comp-1920x1080")!;
+        var p2k = PerspectiveProfileCatalog.FindById("normal-2560x1440")!;
+
+        var l1 = svc.LoadProfileKeymap(p1080);
+        Assert(l1.Bindings.Count == 59 && l1.ProfileId == "normal-1920x1080" && l1.ResolutionWidth == 1920 && l1.ResolutionHeight == 1080, "Seed profile layout wrong");
+        l1.Bindings[0].XPercent = 50;
+        l1.Bindings[0].YPercent = 50;
+        svc.SaveProfileKeymap(p1080, l1);
+
+        var l2 = svc.LoadProfileKeymap(p2k);
+        Assert(l2.Bindings.Count == 59 && l2.ResolutionWidth == 2560 && l2.ResolutionHeight == 1440, "Profile layout dimensions wrong");
+        Assert(Math.Abs(l2.Bindings[0].XPercent - 50) > 0.5 || Math.Abs(l2.Bindings[0].YPercent - 50) > 0.5, "Saving one profile must not change another profile layout");
+
+        var compLayout = svc.LoadProfileKeymap(pComp1080);
+        Assert(Math.Abs(compLayout.Bindings[0].XPercent - 50) > 0.5 || Math.Abs(compLayout.Bindings[0].YPercent - 50) > 0.5, "Same-size profile in another category must keep its own saved layout");
+
+        var l1Loaded = svc.LoadProfileKeymap(p1080);
+        Assert(Math.Abs(l1Loaded.Bindings[0].XPercent - 50) < 0.01 && Math.Abs(l1Loaded.Bindings[0].YPercent - 50) < 0.01, "Profile layout did not round-trip");
+
+        svc.ApplyProfileKeymap(l1Loaded);
+        Assert(svc.HasOriginalActiveBackup(), "Applying a profile must back up the original active layout");
+        var activeNow = svc.LoadActiveKeymap();
+        Assert(activeNow.ResolutionWidth == 1920 && Math.Abs(activeNow.Bindings[0].XPercent - 50) < 0.01, "Applied profile is not active");
+
+        l2.Bindings[0].XPercent = 35;
+        l2.Bindings[0].YPercent = 35;
+        svc.SaveProfileKeymap(p2k, l2);
+        svc.ApplyProfileKeymap(l2);
+        Assert(svc.LoadActiveKeymap().ResolutionWidth == 2560, "Second apply did not switch active layout");
+        Assert(svc.RestoreOriginalActiveKeymap(), "Restore original active layout failed");
+        var restored = svc.LoadActiveKeymap();
+        Assert(restored.ResolutionWidth == activeBefore.ResolutionWidth && restored.Bindings.Count == activeBefore.Bindings.Count, "Original active layout was not restored intact");
+
+        var reverted = svc.RevertProfileKeymap(p1080);
+        var fresh = PerspectiveKeymapCatalog.CreateReady(p1080, baseTemplate);
+        Assert(reverted.Bindings.Count == 59 && Math.Abs(reverted.Bindings[0].XPercent - fresh.Bindings[0].XPercent) < 0.01, "Revert must regenerate the ready GL FINAL distribution");
+        Assert(reverted.Bindings.Select(b => $"{b.XPercent:F2}:{b.YPercent:F2}").Distinct().Count() < reverted.Bindings.Count, "Revert must keep intentional stacked keys");
+        Assert(Math.Abs(svc.LoadProfileKeymap(pComp1080).Bindings[0].XPercent - compLayout.Bindings[0].XPercent) < 0.01, "Reverting one profile must not touch another");
+    });
+
+    Check("PubgSaveCodec switches HDR+120 to Smooth+120 with no leftover quality and supports separate fields", () =>
+    {
+        var hdr = BuildSave(8, 8, 5, 5, 1);
+        var patch = PubgSaveCodec.Patch(hdr, 8, 8, 2, 2, true);
+        Assert(patch.Ok, "Patch failed: " + patch.Error);
+        Assert(PubgSaveCodec.TryRead(patch.Data, out var v, out _), "Read failed");
+        Assert(v!.BattleQuality == 2 && v.LobbyQuality == 2 && v.BattleFps == 8 && v.LobbyFps == 8 && !v.AutoAdapts,
+            "Old HDR tier lingered after switch: " + v);
+        Assert(patch.Data.Where((b, i) => b != hdr[i]).Count() == 3, "Expected only 2 quality bytes + auto-adapt byte to differ");
+
+        var qualityOnly = PubgSaveCodec.Patch(hdr, null, null, 2, 2, false);
+        Assert(qualityOnly.Ok && PubgSaveCodec.TryRead(qualityOnly.Data, out var qv, out _) &&
+               qv!.BattleFps == 8 && qv.LobbyFps == 8 && qv.BattleQuality == 2 && qv.LobbyQuality == 2,
+            "Quality-only patch must not touch frame rate");
+
+        var frameOnly = PubgSaveCodec.Patch(hdr, 4, 4, null, null, false);
+        Assert(frameOnly.Ok && PubgSaveCodec.TryRead(frameOnly.Data, out var fv, out _) &&
+               fv!.BattleQuality == 5 && fv.LobbyQuality == 5 && fv.BattleFps == 4 && fv.LobbyFps == 4,
+            "Frame-only patch must not touch quality");
+
+        var mixed = PubgSaveCodec.Patch(hdr, 4, 8, 2, 5, false);
+        Assert(mixed.Ok && PubgSaveCodec.TryRead(mixed.Data, out var mv, out _) &&
+               mv!.LobbyFps == 4 && mv.BattleFps == 8 && mv.LobbyQuality == 2 && mv.BattleQuality == 5,
+            "Match/Lobby values must be independent");
+
+        var back = PubgSaveCodec.Patch(patch.Data, 8, 8, 5, 5, false);
+        Assert(back.Ok && PubgSaveCodec.TryRead(back.Data, out var bv, out _) &&
+               bv!.BattleQuality == 5 && bv.LobbyQuality == 5 && bv.BattleFps == 8 && bv.LobbyFps == 8,
+            "Switching back to HDR+120 failed");
+    });
+
+    Check("All graphics × frame transitions apply cleanly and menu labels map uniquely", () =>
+    {
+        Assert(PubgGraphicsTierCatalog.Qualities.Count == 7 && PubgGraphicsTierCatalog.FrameRates.Count == 7, "Expected 7 quality and 7 frame tiers");
+        Assert(PubgGraphicsTierCatalog.Qualities.Select(q => q.Value).Distinct().Count() == 7 &&
+               PubgGraphicsTierCatalog.FrameRates.Select(f => f.Value).Distinct().Count() == 7, "Tier values must be unique");
+        Assert(PubgGraphicsTierCatalog.Qualities.Select(q => q.Label).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 7 &&
+               PubgGraphicsTierCatalog.FrameRates.Select(f => f.Label).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 7, "Menu labels must be unique");
+
+        foreach (var q in PubgGraphicsTierCatalog.Qualities)
+        {
+            Assert(PubgGraphicsTierCatalog.FindQuality(q.Label)?.Value == q.Value, $"Menu quality label failed: {q.Label}");
+            var canonical = PubgGraphicsTierCatalog.CanonicalQualityTarget(q.Value);
+            Assert(PubgGraphicsTierCatalog.FindQuality(canonical)?.Value == q.Value, $"Canonical quality round-trip failed: {canonical}");
+            Assert(DisplayProfile.NormalizeInGameTarget(canonical) == canonical, $"Quality target not canonical: {canonical}");
+        }
+        foreach (var f in PubgGraphicsTierCatalog.FrameRates)
+        {
+            Assert(PubgGraphicsTierCatalog.FindFrame(f.Label)?.Value == f.Value, $"Menu frame label failed: {f.Label}");
+            var canonical = PubgGraphicsTierCatalog.CanonicalFrameTarget(f.Value);
+            Assert(PubgGraphicsTierCatalog.FindFrame(canonical)?.Value == f.Value, $"Canonical frame round-trip failed: {canonical}");
+            Assert(DisplayProfile.NormalizeInGameFrameRateTarget(canonical) == canonical, $"Frame target not canonical: {canonical}");
+        }
+
+        foreach (var q in PubgGraphicsTierCatalog.Qualities)
+        {
+            foreach (var f in PubgGraphicsTierCatalog.FrameRates)
+            {
+                var start = BuildSave(4, 4, 5, 5, 0);
+                var patch = PubgSaveCodec.Patch(start, f.Value, f.Value, q.Value, q.Value, true);
+                Assert(patch.Ok, $"{q.Value}/{f.Value} patch failed: {patch.Error}");
+                Assert(patch.Data.Length == start.Length, $"{q.Value}/{f.Value} changed file length");
+                Assert(PubgSaveCodec.TryRead(patch.Data, out var v, out _), $"{q.Value}/{f.Value} read-back failed");
+                Assert(v!.BattleQuality == q.Value && v.LobbyQuality == q.Value && v.BattleFps == f.Value && v.LobbyFps == f.Value && !v.AutoAdapts,
+                    $"{q.Value}/{f.Value} left stale values: {v}");
+                Assert(PubgGraphicsTierCatalog.CompatibilityWarnings(q.Value, f.Value, 120, true) != null, "Warnings must be computable");
+            }
+        }
+    });
+
+    Check("Resolution and graphics quality are independent; quick presets never change engine settings", () =>
+    {
+        var p = PresetCatalog.DisplayPresets.First(x => x.Id == "crisp-2k-120").Clone();
+        p.RenderApi = RenderApi.Vulkan;
+        p.Dpi = 320;
+        p.AntiAliasing = 4;
+        var w = p.Width;
+        var h = p.Height;
+
+        p.SetGraphicsTier("Smooth");
+        Assert(p.Width == w && p.Height == h, "Changing graphics tier must not change resolution");
+        Assert(p.Quality == GraphicsQuality.Smooth && p.InGameGraphicsTarget == "Smooth" && p.InGameLobbyGraphicsTarget == "Smooth", "Smooth tier not applied to match+lobby");
+
+        p.SetGraphicsTier("HDR");
+        Assert(p.Width == w && p.Height == h && p.Quality == GraphicsQuality.HD && p.InGameGraphicsTarget == "HDR" && p.InGameLobbyGraphicsTarget == "HDR",
+            "HDR tier must keep resolution and map emulator profile to HD");
+
+        p.SetFrameTier("Ultra Extreme");
+        Assert(p.Width == w && p.Height == h && p.InGameFrameRateTarget == "Ultra Extreme" && p.InGameLobbyFrameRateTarget == "Ultra Extreme",
+            "Frame tier must not change resolution or quality");
+
+        p.SetGraphicsTier("Smooth");
+        Assert(p.InGameGraphicsTarget == "Smooth" && p.InGameLobbyGraphicsTarget == "Smooth" &&
+               p.InGameFrameRateTarget == "Ultra Extreme" && p.InGameLobbyFrameRateTarget == "Ultra Extreme",
+            "HDR+120 -> Smooth+120 must keep 120 and remove HDR in both match and lobby");
+
+        var preset = PresetCatalog.QuickDisplayPresets.First(x => x.Id == "quick-competitive");
+        p.ApplyQuickPreset(preset);
+        Assert(p.Width == 1920 && p.Height == 1080 && p.InGameGraphicsTarget == "Smooth" && p.InGameLobbyGraphicsTarget == "Smooth" &&
+               p.InGameFrameRateTarget == "Ultra Extreme" && p.MatchFps == 120, "Quick preset values wrong");
+        Assert(p.RenderApi == RenderApi.Vulkan && p.Dpi == 320 && p.AntiAliasing == 4, "Quick preset must never change engine settings");
+        Assert(PresetCatalog.QuickDisplayPresets.Select(x => x.Id).Distinct().Count() == PresetCatalog.QuickDisplayPresets.Count, "Quick preset ids must be unique");
+
+        var mixed = new DisplayProfile
+        {
+            InGameGraphicsTarget = "HDR", InGameLobbyGraphicsTarget = "Smooth",
+            InGameFrameRateTarget = "Ultra Extreme", InGameLobbyFrameRateTarget = "High"
+        };
+        mixed.Normalize();
+        Assert(mixed.InGameGraphicsTarget == "HDR" && mixed.InGameLobbyGraphicsTarget == "Smooth" &&
+               mixed.InGameFrameRateTarget == "Ultra Extreme" && mixed.InGameLobbyFrameRateTarget == "High", "Separate lobby targets lost in Normalize");
+        Assert(mixed.EffectiveLobbyGraphicsTarget == "Smooth" && mixed.EffectiveLobbyFrameRateTarget == "High", "Effective lobby targets wrong");
+
+        var fallback = new DisplayProfile { InGameGraphicsTarget = "HDR", InGameFrameRateTarget = "Ultra Extreme" };
+        fallback.Normalize();
+        Assert(fallback.EffectiveLobbyGraphicsTarget == "HDR" && fallback.EffectiveLobbyFrameRateTarget == "Ultra Extreme",
+            "Lobby Auto must fall back to Match target");
+        var cloned = mixed.Clone();
+        Assert(cloned.InGameLobbyGraphicsTarget == "Smooth" && cloned.InGameLobbyFrameRateTarget == "High", "Clone must copy lobby targets");
+    });
+
+    Check("PubgInGameApplyRequest keeps separate lobby targets optional", () =>
+    {
+        var plain = new PubgInGameApplyRequest(6, 8);
+        Assert(plain.LobbyQuality == null && plain.LobbyFrameRate == null, "Lobby targets must default to null");
+        var separate = new PubgInGameApplyRequest(5, 8) { LobbyQuality = 2, LobbyFrameRate = 4 };
+        Assert(separate.Quality == 5 && separate.FrameRate == 8 && separate.LobbyQuality == 2 && separate.LobbyFrameRate == 4, "Lobby init properties wrong");
+        Assert(separate.ClearAutoAdapt && separate.LaunchAfter && separate.WaitForGameAfterLaunch, "Default flags changed");
+    });
+
+    Check("GameLoopResolutionCatalog exposes real PUBG options and 2K compatibility", () =>
+    {
+        Assert(GameLoopResolutionCatalog.Options.Count == 3, "Only SD 720P / HD 1080P / Ultra HD 2K should be exposed");
+        Assert(GameLoopResolutionCatalog.Options.All(o => o.Label != "SD 720P" || o.PubgResolution == 0), "720P mapping wrong");
+        Assert(GameLoopResolutionCatalog.FindByResolution(0).Width == 1280 && GameLoopResolutionCatalog.FindByResolution(0).Height == 720, "720P size wrong");
+        Assert(GameLoopResolutionCatalog.FindByResolution(1).Width == 1920 && GameLoopResolutionCatalog.FindByResolution(1).Height == 1080, "1080P size wrong");
+        Assert(GameLoopResolutionCatalog.FindByResolution(2).Width == 2560 && GameLoopResolutionCatalog.FindByResolution(2).Height == 1440, "2K size wrong");
+        Assert(GameLoopResolutionCatalog.FindBySize(1920, 1080).PubgResolution == 1, "1080P by size wrong");
+        Assert(GameLoopResolutionCatalog.FindBySize(1440, 1080).PubgResolution == 0, "Non-16:9 sizes should map down to SD class");
+
+        var hd = GameLoopResolutionCatalog.FindByResolution(1);
+        var twoK = GameLoopResolutionCatalog.FindByResolution(2);
+        Assert(GameLoopResolutionCatalog.CheckCompatibility(hd, RenderApi.OpenGLPlus, "Intel HD Graphics").Supported, "1080P must never be blocked");
+
+        var blocked = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "NVIDIA GeForce GTX 1050 Ti");
+        Assert(!blocked.Supported && blocked.Reason.Contains("GTX 1060"), "GTX 1050 must block 2K with GTX 1060 reason");
+        var intelBlocked = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "Intel(R) UHD Graphics 630");
+        Assert(!intelBlocked.Supported, "Intel iGPU must block 2K");
+
+        var ok = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060");
+        Assert(ok.Supported && ok.UsesVulkan && ok.Reason.Contains("Compatible", StringComparison.OrdinalIgnoreCase), "RTX + Vulkan should be 2K compatible");
+        var gl = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.OpenGLPlus, "NVIDIA GeForce RTX 3060");
+        Assert(gl.Supported && !gl.UsesVulkan && gl.Reason.Contains("Vulkan"), "2K without Vulkan must show Vulkan hint");
+
+        // Radeon RX cards must NOT be mistaken for old Radeon R5/R7/R9 series.
+        var rx = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "AMD Radeon RX 580 Series");
+        Assert(rx.Supported, "Radeon RX 580 must not be blocked by the old Radeon R series check");
+        var r7 = GameLoopResolutionCatalog.CheckCompatibility(twoK, RenderApi.Vulkan, "AMD Radeon R7 240");
+        Assert(!r7.Supported, "Old Radeon R7 240 should still be blocked");
+
+        // Monitor cap is reported honestly (2560×1440 on a 1920×1080 desktop, but not on a 1440p desktop).
+        Assert(GameLoopResolutionCatalog.MonitorCapWarning(2560, 1440, 1920, 1080) != null, "2K on a 1080p desktop must report the display cap");
+        Assert(GameLoopResolutionCatalog.MonitorCapWarning(2560, 1440, 2560, 1440) == null, "2K on a 1440p desktop must not warn");
+        Assert(GameLoopDisplayMapping.ClarityForProfile(2, 1920, 1080) == 2 && GameLoopDisplayMapping.ClarityForProfile(0, 1920, 1080) == 3,
+            "Clarity gear override must beat resolution-derived clarity only when set");
+    });
+
+    Check("WindowSelectionService resolves auto/aspect/ready-size/manual and warns on unsupported aspects", () =>
+    {
+        var phone = new DeviceProfile { Category = DeviceCategory.Phone };
+        var tablet = new DeviceProfile { Category = DeviceCategory.Tablet };
+        var autoPhone = WindowSelectionService.Resolve(new WindowSelection { Mode = "auto" }, phone);
+        Assert(autoPhone.IsAuto && autoPhone.Profile.Id == "normal-1920x1080" && autoPhone.Profile.GameLoopAspectSupported, "Phone auto should recommend 16:9");
+        var autoTablet = WindowSelectionService.Resolve(new WindowSelection { Mode = "auto" }, tablet);
+        Assert(autoTablet.IsAuto && autoTablet.Profile.Id == "ipad-1920x1200", "Tablet auto should recommend 16:10");
+
+        var aspect = WindowSelectionService.Resolve(new WindowSelection { Mode = "aspect", ProfileId = "ipad-1440x1080" }, phone);
+        Assert(aspect.Profile.Width == 1440 && aspect.Profile.Height == 1080 && aspect.AspectSupported, "4:3 aspect card wrong");
+
+        var threeTwo = WindowSelectionService.Resolve(new WindowSelection { Mode = "aspect", ProfileId = "window-3-2" }, phone);
+        Assert(threeTwo.Profile.Dimensions == "1620×1080" && threeTwo.Profile.AspectLabel == "3:2" && threeTwo.AspectSupported, "3:2 window card wrong");
+
+        var size = WindowSelectionService.Resolve(new WindowSelection { Mode = "size", ProfileId = "normal-2560x1080" }, phone);
+        Assert(size.Profile.Dimensions == "2560×1080" && size.AspectLabel == "21:9", "21:9 ready size wrong");
+
+        foreach (var id in new[] { "ipad-1720x1440", "normal-2340x1080", "normal-2400x1080" })
+        {
+            var unsupported = WindowSelectionService.Resolve(new WindowSelection { Mode = "size", ProfileId = id }, phone);
+            Assert(!unsupported.AspectSupported && unsupported.Warning.Contains("Aspect will NOT be changed"), $"{id} must warn and skip aspect");
+        }
+
+        var manual = WindowSelectionService.Resolve(new WindowSelection { Mode = "manual", ManualWidth = 2000, ManualHeight = 1200 }, phone);
+        Assert(manual.Profile.Width == 2000 && manual.Profile.Height == 1200 && manual.Profile.Dimensions == "2000×1200", "Manual size wrong");
+
+        var store = new JsonStore(Path.Combine(tempRoot, "window-selection"));
+        var svc = new WindowSelectionService(store);
+        svc.Save(new WindowSelection { Mode = "size", ProfileId = "normal-2560x1080" });
+        var loaded = svc.Load();
+        Assert(loaded.Mode == "size" && loaded.ProfileId == "normal-2560x1080", "WindowSelection round-trip failed");
+        var migrated = new WindowSelectionService(new JsonStore(Path.Combine(tempRoot, "window-migrate"))).Load("ipad-1920x1200");
+        Assert(migrated.Mode == "size" && migrated.ProfileId == "ipad-1920x1200", "Existing applied profile should migrate to Window selection");
+    });
+
+    Check("UnifiedOptimizationPlanner builds live diff, warnings and PUBG request without touching GameLoop", () =>
+    {
+        var saved = new DisplayProfile();
+        saved.Normalize();
+        var pending = saved.Clone();
+        pending.SetEmulatorQuality(GraphicsQuality.HD);
+        Assert(pending.InGameGraphicsTarget == saved.InGameGraphicsTarget && pending.InGameFrameRateTarget == saved.InGameFrameRateTarget,
+            "Emulator graphics must not change PUBG in-game targets");
+        pending.Width = 2560;
+        pending.Height = 1440;
+        pending.InGameGraphicsTarget = "Ultra HDR";
+        pending.InGameLobbyGraphicsTarget = "Auto";
+        pending.InGameFrameRateTarget = "Ultra Extreme";
+        pending.InGameLobbyFrameRateTarget = "Auto";
+        pending.Normalize();
+
+        var phone = new DeviceProfile { Category = DeviceCategory.Phone };
+        var savedWindow = new WindowSelection { Mode = "size", ProfileId = "normal-1920x1080" };
+        var pendingWindow = new WindowSelection { Mode = "size", ProfileId = "normal-2340x1080" };
+        var diffs = UnifiedOptimizationPlanner.BuildLiveDiff(saved, pending, savedWindow, pendingWindow, phone);
+        Assert(diffs.Any(d => d.Key == "Render Resolution"), "Resolution diff missing");
+        Assert(diffs.Any(d => d.Key == "Emulator Graphics"), "Emulator graphics diff missing");
+        Assert(diffs.Any(d => d.Key == "In-game Graphics Target"), "In-game graphics diff missing");
+        Assert(diffs.Any(d => d.Key == "Window"), "Window diff missing");
+
+        var gearPending = pending.Clone();
+        gearPending.ClarityGear = 1;
+        var gearDiffs = UnifiedOptimizationPlanner.BuildLiveDiff(saved, gearPending, savedWindow, savedWindow, phone);
+        Assert(gearDiffs.Any(d => d.Key == "GameLoop Quality (clarity gear)"), "Clarity gear diff missing");
+
+        var req = UnifiedOptimizationPlanner.BuildPubgRequest(pending);
+        Assert(req != null && req.Quality == 6 && req.FrameRate == 8 && req.LobbyQuality == 6 && req.LobbyFrameRate == 8,
+            "Lobby Auto should fall back to Match in planner request");
+        var auto = new DisplayProfile();
+        auto.Normalize();
+        Assert(UnifiedOptimizationPlanner.BuildPubgRequest(auto) == null, "Auto PUBG targets must not build an ADB request");
+
+        var warnings = UnifiedOptimizationPlanner.BuildWarnings(pending, pendingWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", true, false);
+        Assert(warnings.Any(w => w.Contains("Aspect will NOT be changed")), "Unsupported aspect warning missing");
+        Assert(warnings.Any(w => w.Contains("keymap auto-apply is OFF")), "Keymap off warning missing");
+        Assert(warnings.Any(w => w.Contains("PUBG GRAPHICS (experimental)")), "PUBG ADB note missing");
+
+        var blockedWarnings = UnifiedOptimizationPlanner.BuildWarnings(pending, savedWindow, phone, RenderApi.OpenGLPlus, "NVIDIA GeForce GTX 1050 Ti", false, true);
+        Assert(blockedWarnings.Any(w => w.Contains("GTX 1060")), "Blocked 2K warning missing");
+
+        var capWarnings = UnifiedOptimizationPlanner.BuildWarnings(pending, pendingWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true, 1920, 1080);
+        Assert(capWarnings.Any(w => w.Contains("Display cap")), "Monitor display-cap warning missing for 2K on a 1080p desktop");
+        var manualGearWarnings = UnifiedOptimizationPlanner.BuildWarnings(gearPending, savedWindow, phone, RenderApi.Vulkan, "NVIDIA GeForce RTX 3060", false, true, 3840, 2160);
+        Assert(manualGearWarnings.Any(w => w.Contains("clarity gear is set manually")), "Manual clarity gear warning missing");
+    });
+
+    Check("Quick display presets never expose 4K and QAuto keeps emulator profile separate", () =>
+    {
+        Assert(PresetCatalog.QuickDisplayPresets.All(p => p.Width <= 2560 && p.Height <= 1440), "Quick presets must not expose 4K");
+        var ultra = PresetCatalog.QuickDisplayPresets.First(p => p.Id == "quick-ultra");
+        Assert(ultra.Width == 2560 && ultra.Height == 1440 && ultra.InGameQuality == "Ultra HDR" && ultra.InGameFrameRate == "Ultra Extreme" && ultra.EmulatorFpsCap == 120,
+            "quick-ultra should be 2K Ultra HDR 120 FPS");
+        var p = new DisplayProfile { Width = 1920, Height = 1080, Quality = GraphicsQuality.Balanced, InGameGraphicsTarget = "HDR", InGameFrameRateTarget = "Ultra Extreme" };
+        p.SetEmulatorQuality(GraphicsQuality.Auto);
+        Assert(p.Quality == GraphicsQuality.Auto && p.Width == 1920 && p.InGameGraphicsTarget == "HDR" && p.InGameFrameRateTarget == "Ultra Extreme",
+            "Auto emulator quality must not touch resolution or PUBG targets");
+    });
+
+    Check("New Window, resolution and live preview localization keys exist in EN and AR", () =>
+    {
+        var L = new LocalizationService();
+        var required = new[]
+        {
+            "Display.WindowSection", "Display.WindowNote", "Display.WindowAuto", "Display.WindowAutoSubPhone",
+            "Display.WindowAutoSubTablet", "Display.WindowAspectSub", "Display.WindowManual", "Display.WindowManualBtn",
+            "Display.WindowEditButtons", "Display.WindowPreview", "Display.WindowWarning", "Display.WindowManualInvalid",
+            "Display.WindowSizeNoPreset", "Display.WindowNoPreset", "Display.WindowKeymapOff", "Display.ResSdSub",
+            "Display.ResHdSub", "Display.Res2KSub", "Display.PubgAdbConsent", "Display.LivePreviewTitle",
+            "Display.LivePreviewEmpty", "Display.LivePreviewHint", "Display.Discard",
+            "Display.ClarityGear", "Display.ClarityAuto", "Display.Clarity4K", "Display.Clarity2K",
+            "Display.Clarity1080", "Display.Clarity900", "Display.Clarity720",
+            "Input.PerspEditing", "Input.PerspEditingHint"
+        };
+        foreach (var key in required)
+        {
+            Assert(L.EnglishKeys.Contains(key), $"Missing EN key {key}");
+            Assert(L.ArabicKeys.Contains(key), $"Missing AR key {key}");
+        }
+    });
+
+    Check("Display GPU compatibility options appear in preview diff", () =>
+    {
+        var saved = new DisplayProfile();
+        var changed = saved.Clone();
+        changed.RenderOptimizeEnabled = false;
+        changed.LocalShaderCacheEnabled = false;
+        changed.DisableFullscreenOptimizations = false;
+        var diffs = DisplayConfigService.DiffProfiles(saved, changed);
+        Assert(diffs.Any(d => d.Key == "GameLoop Render Optimization"), "Render optimization diff missing");
+        Assert(diffs.Any(d => d.Key == "GameLoop Local Shader Cache"), "Local shader cache diff missing");
+        Assert(diffs.Any(d => d.Key == "Disable Fullscreen Optimizations"), "Fullscreen optimization diff missing");
+        var clone = changed.Clone();
+        Assert(!clone.RenderOptimizeEnabled && !clone.LocalShaderCacheEnabled && !clone.DisableFullscreenOptimizations,
+            "Engine option flags must survive Clone");
+    });
+
+    Check("PresetCatalog certified devices carry real documented specs", () =>
+    {
+        var devices = PresetCatalog.DevicePresets;
+        Assert(devices.Count >= 6, $"Expected at least 6 certified devices, got {devices.Count}");
+        Assert(devices.Any(d => d.Category == DeviceCategory.Tablet), "Expected a certified tablet");
+        Assert(devices.Select(d => d.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() == devices.Count, "Duplicate device preset ids");
+        foreach (var d in devices)
+        {
+            Assert(d.IsPreset, $"{d.Name} must be marked preset");
+            Assert(!string.IsNullOrWhiteSpace(d.Manufacturer) && !string.IsNullOrWhiteSpace(d.Model) &&
+                   !string.IsNullOrWhiteSpace(d.Board) && !string.IsNullOrWhiteSpace(d.Chipset) &&
+                   !string.IsNullOrWhiteSpace(d.SpecNote), $"{d.Name} is missing documented identifiers/specs");
+            Assert(d.PhysicalCpuCores > 0 && d.PhysicalRamMb > 0, $"{d.Name} is missing physical specs");
+            Assert(d.CpuCores >= 1 && d.CpuCores <= d.PhysicalCpuCores, $"{d.Name} emulator cores exceed physical cores");
+            Assert(d.RamMb >= 1024 && d.RamMb <= d.PhysicalRamMb, $"{d.Name} emulator RAM exceeds physical RAM");
+        }
+    });
+
+    Check("DeviceProfileService saves, reloads and deletes custom devices", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "custom-device"));
+        var svc = new DeviceProfileService(store);
+        var invalid = svc.SaveCustomDevice(new DeviceProfile { Manufacturer = "", Model = "X", Board = "b" });
+        Assert(!invalid.IsValid, "Missing manufacturer must be rejected");
+
+        var custom = new DeviceProfile
+        {
+            Manufacturer = " Xiaomi ",
+            Model = "23127PN0CG",
+            Board = "houji",
+            Chipset = "Snapdragon 8 Gen 3",
+            SpecNote = "China variant",
+            CpuCores = 999,
+            RamMb = 999999
+        };
+        var ok = svc.SaveCustomDevice(custom);
+        Assert(ok.IsValid, "Valid custom device should save");
+        Assert(custom.Id == "custom-xiaomi-23127pn0cg", $"Unexpected custom id {custom.Id}");
+        Assert(custom.Category == DeviceCategory.Custom && !custom.IsPreset, "Custom device flags wrong");
+        Assert(custom.Name == "Xiaomi 23127PN0CG", $"Unexpected default name {custom.Name}");
+        Assert(custom.CpuCores == Math.Max(1, Environment.ProcessorCount) && custom.RamMb == 32768, "Custom allocation not clamped");
+
+        var loaded = svc.LoadCustomDevices();
+        Assert(loaded.Count == 1 && loaded[0].Model == "23127PN0CG" && loaded[0].Board == "houji", "Custom device did not reload");
+
+        svc.SaveCustomDevice(custom.Clone());
+        Assert(svc.LoadCustomDevices().Count == 1, "Saving same custom id must replace, not duplicate");
+
+        Assert(svc.DeleteCustomDevice(custom.Id), "Delete should report success");
+        Assert(svc.LoadCustomDevices().Count == 0, "Custom device still listed after delete");
+        Assert(!svc.DeleteCustomDevice(custom.Id), "Deleting again should report false");
+    });
+
+    Check("UnifiedOptimizationPlanner diffs emulator CPU/RAM allocation", () =>
+    {
+        var display = new DisplayProfile();
+        var windowSel = new WindowSelection { Mode = "auto" };
+        var savedDevice = PresetCatalog.DevicePresets[0].Clone();
+        var pendingDevice = PresetCatalog.DevicePresets[1].Clone();
+        pendingDevice.CpuCores = Math.Max(1, pendingDevice.CpuCores - 2);
+        pendingDevice.RamMb = Math.Max(2048, pendingDevice.RamMb - 2048);
+        var diffs = UnifiedOptimizationPlanner.BuildLiveDiff(display, display, windowSel, windowSel, pendingDevice, savedDevice);
+        Assert(diffs.Any(d => d.Key == "Device profile"), "Device identity diff missing");
+        Assert(diffs.Any(d => d.Key == "Emulator CPU cores"), "CPU cores diff missing");
+        Assert(diffs.Any(d => d.Key == "Emulator RAM (MB)"), "RAM diff missing");
+        var unchanged = UnifiedOptimizationPlanner.BuildLiveDiff(display, display, windowSel, windowSel, savedDevice, savedDevice);
+        Assert(unchanged.Count == 0, $"Unchanged staged state must have no diffs, got {unchanged.Count}");
+    });
+
+    Check("Engine priority and logical CPU settings persist and parse", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "boost-settings"));
+        var settings = new AppSettings
+        {
+            EnginePriority = "High",
+            LogicalCpusSpec = "0-3, 6",
+            PreventPowerThrottling = false,
+            ApplySessionSettingsOnOptimize = true
+        };
+        store.Save("settings.json", settings);
+        var loaded = store.Load("settings.json", () => new AppSettings());
+        Assert(loaded.EnginePriority == "High" && loaded.LogicalCpusSpec == "0-3, 6" && !loaded.PreventPowerThrottling,
+            "Priority/CPU/throttle settings did not round-trip");
+        var mask = SystemIntegrationService.ParseLogicalCpuSpec(loaded.LogicalCpusSpec, 8);
+        Assert(mask == 0b1001111L, $"Unexpected mask for '0-3, 6': {mask}");
+        Assert(SystemIntegrationService.ParseLogicalCpuSpec("", 8) == 0, "Empty CPU spec must mean automatic");
+        var opts = new BoostOptions { PriorityLevel = loaded.EnginePriority };
+        Assert(opts.PriorityLevel == "High", "BoostOptions must carry the stored priority level");
+    });
+
+    Check("FrameStabilityService analyzes frame stability read-only", () =>
+    {
+        var report = FrameStabilityService.Analyze();
+        Assert(report.TotalRamGb > 0 && report.FreeRamGb >= 0, "RAM readings invalid");
+        Assert(!string.IsNullOrWhiteSpace(report.PowerPlanName), "Power plan name missing");
+        var top = report.TopConsumers ?? [];
+        Assert(report.TopConsumers != null && report.GameLoopProcessCount >= 0, "Process scan missing");
+        Assert(top.All(c => c.WorkingSetMb >= 150 && c.Instances >= 1), "Top consumers filter wrong");
+    });
+
+    Check("New Device, Engine and Boost Lab localization keys exist in EN and AR", () =>
+    {
+        var L = new LocalizationService();
+        var required = new[]
+        {
+            "Display.TabWindow", "Display.EngineNote", "Display.GpuOptionsTitle", "Display.RenderOptimize",
+            "Display.ShaderCache", "Display.DisableFso", "Display.GpuOptionsNote", "Display.AllocationTitle",
+            "Display.AllocationNote", "Display.AllocationCores", "Display.AllocationRam", "Display.AllocationReset",
+            "Device.Desc", "Device.SelectedNote", "Device.AllocationMoved", "Device.CertifiedTitle", "Device.CertifiedNote",
+            "Device.CustomTitle", "Device.CustomNote", "Device.CustomManufacturer", "Device.CustomModel", "Device.CustomBoard",
+            "Device.CustomName", "Device.CustomChipset", "Device.CustomSpec", "Device.SaveCustom", "Device.SavedCustom",
+            "Device.NoCustom", "Device.CustomRequired", "Device.SavedCustomOk", "Device.CopiedToCustom",
+            "Device.CurrentAllocation", "Device.SelectedAllocation", "Device.HeadroomOk", "Device.Select",
+            "Device.SelectedTag", "Device.CopyToCustom", "Device.Delete", "Device.BadgePhone", "Device.BadgeTablet",
+            "Device.BadgeCustom", "Device.Picked", "Device.DeletedCustom", "Device.Refreshed",
+            "Boost.StabilityTitle", "Boost.StabilityDesc", "Boost.Analyze", "Boost.GameMode", "Boost.AppModes",
+            "Boost.SecurityOpen", "Boost.StabilityLimits",
+            "Boost.PowerPlanMode", "Boost.PowerPlanHigh", "Boost.PowerPlanUltimate", "Boost.PowerPlanHint"
+        };
+        foreach (var key in required)
+        {
+            Assert(L.EnglishKeys.Contains(key), $"Missing EN key {key}");
+            Assert(L.ArabicKeys.Contains(key), $"Missing AR key {key}");
+        }
+    });
+
+    Check("GameLoopDetector classifies ambiguous process names only under GameLoop paths", () =>
+    {
+        Assert(GameLoopDetector.IsAmbiguousProcessName("AndroidEmulator"), "AndroidEmulator must be ambiguous");
+        Assert(GameLoopDetector.IsAmbiguousProcessName("aow_exe"), "aow_exe must be ambiguous");
+        Assert(GameLoopDetector.IsGameLoopProcessName("GameLoopEmulator"), "Unique GameLoop name must match");
+        Assert(GameLoopDetector.IsGameLoopProcessName("GameService_x86_global"), "GameService must match");
+        Assert(!GameLoopDetector.IsGameLoopProcessName("AndroidEmulator"), "Ambiguous name must not pass name-only check");
+        Assert(!GameLoopDetector.IsGameLoopProcess("AndroidEmulator", @"C:\Program Files\OtherEmu\AndroidEmulator.exe"),
+            "Unrelated emulator must never be treated as GameLoop");
+        Assert(GameLoopDetector.IsGameLoopProcess("AndroidEmulator", @"C:\Program Files\Tencent\GameLoop\AndroidEmulator.exe"),
+            "GameLoop-path ambiguous process must be accepted");
+        Assert(GameLoopDetector.IsGameLoopProcess("aow_exe", @"D:\TxGameAssistant\2.0\aow_exe.exe"),
+            "TxGameAssistant path must be accepted");
+        Assert(GameLoopDetector.IsUnderGameLoopPath(@"C:\Users\x\AppData\Roaming\Tencent\GameLoop\foo.exe"),
+            "Tencent\\GameLoop path must be accepted");
+        Assert(!GameLoopDetector.IsGameLoopProcess("notepad", @"C:\Windows\notepad.exe"), "Unrelated process rejected");
+    });
+
+    Check("GameLoopDetector sanitizes direct-launch tokens and rejects icon path traversal", () =>
+    {
+        var hostile = GameLoopDetector.BuildDirectLaunchArgs("com.tencent.ig\"; calc & \"..", "evil\";.exe");
+        Assert(!hostile.Contains(';') && !hostile.Contains('&') && !hostile.Contains(".."),
+            $"Hostile launch args not sanitized: {hostile}");
+        Assert(GameLoopDetector.BuildDirectLaunchArgs(null!, "") == "--from \"2\" --launch-pkg-name \"com.tencent.ig\" --launch-proc-name \"GameLoopEmulator.exe\"",
+            "Empty tokens must fall back to safe defaults");
+        Assert(GameLoopDetector.GetGameIconPath("../../evil") == null, "Traversal package must return null");
+        Assert(GameLoopDetector.GetGameIconPath("com.tencent.ig/../evil") == null, "Mixed-separator package must return null");
+        Assert(GameLoopDetector.GetGameIconPath("") == null, "Empty package must return null");
+    });
+
+    Check("SystemIntegrationService rejects invalid desktop shortcut names", () =>
+    {
+        Assert(!SystemIntegrationService.CreateDesktopShortcut("..\\evil", "cmd.exe").Ok, "Traversal shortcut must fail");
+        Assert(!SystemIntegrationService.CreateDesktopShortcut("bad/name", "cmd.exe").Ok, "Slash shortcut must fail");
+        Assert(!SystemIntegrationService.CreateDesktopShortcut("", "cmd.exe").Ok, "Empty shortcut must fail");
+        Assert(!SystemIntegrationService.CreateDesktopShortcut(new string('a', 120), "cmd.exe").Ok, "Oversized shortcut must fail");
+        Assert(!SystemIntegrationService.RemoveDesktopShortcut("..\\evil"), "Traversal remove must return false");
+    });
+
+    Check("JsonStore rejects path traversal and malformed JSON safely", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "safe-store"));
+        var threwTraversal = false;
+        try { store.GetPath("..", "escape.json"); } catch (ArgumentException) { threwTraversal = true; }
+        Assert(threwTraversal, "Relative traversal must throw");
+        var threwRooted = false;
+        try { store.GetPath(Path.Combine(tempRoot, "abs.json")); } catch (ArgumentException) { threwRooted = true; }
+        Assert(threwRooted, "Rooted path must throw");
+        Assert(store.GetPath("nested", "file.json").StartsWith(store.BaseDirectory, StringComparison.OrdinalIgnoreCase),
+            "Valid relative path must stay inside the store");
+        Assert(store.Deserialize<KeymapLayout>("{not valid json") == null, "Malformed JSON must return null");
+        Assert(store.Deserialize<KeymapLayout>("null") == null, "JSON null must return null");
+    });
+
+    Check("JsonStore concurrent saves never collide or leave temp files", () =>
+    {
+        var dir = Path.Combine(tempRoot, "concurrent-store");
+        var store = new JsonStore(dir);
+        var errors = new List<string>();
+        var tasks = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+        {
+            for (var i = 0; i < 25; i++)
+            {
+                try
+                {
+                    store.Save("shared.json", new WindowSelection { Mode = "manual", ManualWidth = 1000 + worker, ManualHeight = 700 + i });
+                }
+                catch (Exception ex)
+                {
+                    lock (errors) errors.Add(ex.Message);
+                }
+            }
+        })).ToArray();
+        Task.WaitAll(tasks);
+        Assert(errors.Count == 0, $"Concurrent save failed: {string.Join("; ", errors)}");
+        Assert(store.Load("shared.json", () => new WindowSelection()).Mode == "manual", "Final file must be valid JSON");
+        Assert(Directory.GetFiles(dir, "*.tmp").Length == 0, "Temp files must not be left behind");
+    });
+
+    Check("StorageBackupService deletion only removes verified backup folders", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "bkp-delete-store"));
+        var svc = new StorageBackupService(store);
+        var src = Path.Combine(tempRoot, "bkp-delete-src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "data.bin"), "payload");
+
+        // Tampered record pointing at a folder with a fake manifest must NOT delete that folder.
+        var victim = Path.Combine(tempRoot, "victim-folder");
+        Directory.CreateDirectory(victim);
+        File.WriteAllText(Path.Combine(victim, "_nitro_manifest.sha256"), "fake-manifest");
+        File.WriteAllText(Path.Combine(victim, "keep.txt"), "important");
+        store.Save("backups.json", new List<BackupRecord>
+        {
+            new() { Id = "evil", BackupPath = victim, ManifestSha256 = new string('0', 64), FileCount = 0 }
+        });
+        svc.DeleteBackupRecord("evil", deleteFiles: true);
+        Assert(Directory.Exists(victim) && File.Exists(Path.Combine(victim, "keep.txt")), "Tampered backup path must not be deleted");
+        Assert(svc.ListBackups().All(r => r.Id != "evil"), "Tampered record should still be removed from the list");
+
+        // A genuine backup is deleted together with its verified folder.
+        var rec = svc.CreateBackupAsync(src, Path.Combine(tempRoot, "bkp-delete-dest"), "Valid", "PUBG").GetAwaiter().GetResult();
+        Assert(Directory.Exists(rec.BackupPath), "Backup folder must exist after creation");
+        svc.DeleteBackupRecord(rec.Id, deleteFiles: true);
+        Assert(!Directory.Exists(rec.BackupPath), "Verified backup folder must be deleted");
+        Assert(svc.ListBackups().All(r => r.Id != rec.Id), "Deleted record must be removed");
+    });
+
+    Check("StorageBackupService cleans partial folders and rejects duplicate manifest entries", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "bkp-partial-store"));
+        var svc = new StorageBackupService(store);
+        var src = Path.Combine(tempRoot, "bkp-partial-src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "a.bin"), "aaa");
+        File.WriteAllText(Path.Combine(src, "b.bin"), "bbb");
+        var destRoot = Path.Combine(tempRoot, "bkp-partial-dest");
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var threw = false;
+        try { svc.CreateBackupAsync(src, destRoot, "Cancelled", "test", null, cancelled.Token).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { threw = true; }
+        catch (Exception) { threw = true; }
+        Assert(threw, "Cancelled backup must not report success");
+        Assert(!Directory.Exists(destRoot) || Directory.GetDirectories(destRoot).Length == 0,
+            "Cancelled backup must not leave a partial folder");
+
+        var rec = svc.CreateBackupAsync(src, Path.Combine(tempRoot, "bkp-dup-dest"), "Dup", "test").GetAwaiter().GetResult();
+        var manifestPath = Path.Combine(rec.BackupPath, "_nitro_manifest.sha256");
+        var firstLine = File.ReadAllLines(manifestPath)[0];
+        var tampered = firstLine + "\n" + firstLine + "\n";
+        File.WriteAllText(manifestPath, tampered);
+        rec.ManifestSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tampered)));
+        rec.FileCount = 2;
+        var (ok, count, msg) = svc.FastImportAsync(rec, Path.Combine(tempRoot, "bkp-dup-out")).GetAwaiter().GetResult();
+        Assert(!ok && count == 0 && msg.Contains("duplicate", StringComparison.OrdinalIgnoreCase),
+            $"Duplicate manifest entries must be rejected, got ok={ok} msg={msg}");
+    });
+
+    Check("MouseAndKeymapService sanitizes malformed layouts and imports", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "keymap-sanitize"));
+        var svc = new MouseAndKeymapService(store, null);
+        var layout = new KeymapLayout
+        {
+            Bindings = Enumerable.Range(0, 300).Select(i => new KeyBindingPin
+            {
+                Id = new string('x', 300),
+                KeyLabel = new string('k', 100),
+                XPercent = i == 0 ? -40 : 50,
+                YPercent = i == 0 ? 400 : 50,
+                SizePercent = i == 0 ? double.NaN : 100
+            }).ToList()
+        };
+        var clean = MouseAndKeymapService.SanitizeLayout(layout);
+        Assert(clean.Bindings.Count == 250, $"Binding count must be capped at 250, got {clean.Bindings.Count}");
+        Assert(clean.Bindings[0].Id.Length <= 64 && clean.Bindings[0].KeyLabel.Length <= 24, "Labels must be truncated");
+        Assert(clean.Bindings[0].XPercent is >= 0 and <= 100 && clean.Bindings[0].YPercent is >= 0 and <= 100,
+            "Pins must be clamped into 0..100");
+        Assert(!double.IsNaN(clean.Bindings[0].SizePercent), "NaN size must be repaired");
+
+        var nulls = new KeymapLayout { Bindings = null! };
+        Assert(MouseAndKeymapService.SanitizeLayout(nulls).Bindings != null, "Null bindings must become an empty list");
+
+        var badImport = Path.Combine(tempRoot, "bad-keymap.json");
+        File.WriteAllText(badImport, "{broken");
+        Assert(svc.ImportKeymap(badImport) == null, "Malformed import must return null");
+        Assert(svc.ImportKeymap(Path.Combine(tempRoot, "missing-keymap.json")) == null, "Missing import must return null");
+
+        var backupPath = store.GetPath("keymap_active_original.json");
+        File.WriteAllText(backupPath, "{broken");
+        Assert(!svc.RestoreOriginalActiveKeymap(), "Corrupt original backup must not restore or throw");
+    });
+
+    Check("SessionGuard keeps failed restores pending for retry instead of marking restored", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "guard-fail-store"));
+        var journal = new NitroTac.Core.Models.SessionSnapshot
+        {
+            IsActive = true,
+            Restored = false,
+            PowerPlanChanged = true,
+            OriginalPowerPlanGuid = "not-a-guid",
+            AppliedTweaks = ["Power plan: High Performance"]
+        };
+        store.Save("session_guard_journal.json", journal);
+        var guard = new SessionGuardService(store);
+        var summary = guard.StopAndRestore();
+        var after = guard.LoadPendingSession();
+        Assert(after is { Restored: false, IsActive: true }, "Failed restore must stay pending");
+        Assert(after!.RestoreAttempts == 1, $"RestoreAttempts must be 1, got {after.RestoreAttempts}");
+        Assert(!string.IsNullOrWhiteSpace(after.LastRestoreFailure) && after.LastRestoreFailure.Contains("power plan"),
+            "LastRestoreFailure must name the failed item");
+        Assert(guard.HasPendingUnrestoredSession(), "Pending session must remain detectable");
+        Assert(summary.Contains("Could not restore", StringComparison.OrdinalIgnoreCase), $"Summary must be honest: {summary}");
+        guard.Dispose();
+    });
+
+    Check("WindowSelectionService falls back to Auto when saved profile is unknown", () =>
+    {
+        var phone = new DeviceProfile();
+        var size = WindowSelectionService.Resolve(new WindowSelection { Mode = "size", ProfileId = "ghost-9999x9999" }, phone);
+        Assert(size.IsAuto && size.Selection.Mode == "auto" && size.Selection.ProfileId == null,
+            "Unknown size profile must resolve to Auto selection");
+        Assert(size.RecommendationReason.Contains("Unknown", StringComparison.OrdinalIgnoreCase),
+            $"Reason must explain the fallback: {size.RecommendationReason}");
+        var aspect = WindowSelectionService.Resolve(new WindowSelection { Mode = "aspect", ProfileId = "ghost-aspect" }, phone);
+        Assert(aspect.IsAuto && aspect.Selection.Mode == "auto", "Unknown aspect profile must resolve to Auto");
+
+        var original = new WindowSelection { Mode = "manual", ManualWidth = 99999, ManualHeight = 1 };
+        _ = original.Signature();
+        Assert(original.ManualWidth == 99999 && original.ManualHeight == 1, "Signature must not mutate the caller's selection");
+        Assert(original.Signature() == "manual||3840x576", "Signature must use normalized values");
+    });
+
+    Check("BoostLabService lists power plans and reuses an existing Ultimate Performance plan", () =>
+    {
+        var plans = BoostLabService.ListPowerPlans();
+        Assert(plans.Count > 0, "powercfg /list must return at least one power scheme");
+        Assert(plans.All(p => Guid.TryParse(p.Guid, out _)), "Every listed power scheme must have a valid GUID");
+        Assert(plans.Count(p => p.IsActive) == 1, $"Exactly one plan must be active, found {plans.Count(p => p.IsActive)}");
+        var active = BoostLabService.GetActivePowerPlan();
+        Assert(active.Guid != null && plans.Any(p => p.Guid.Equals(active.Guid, StringComparison.OrdinalIgnoreCase)),
+            "GetActivePowerPlan must match an entry from ListPowerPlans");
+        Assert(plans.Single(p => p.IsActive).Guid.Equals(active.Guid, StringComparison.OrdinalIgnoreCase),
+            "Active marker from /list must match /getactivescheme");
+
+        var first = BoostLabService.EnsureUltimatePerformancePlan(out var note1);
+        if (first != null)
+        {
+            Assert(plans.Any(p => p.Guid.Equals(first, StringComparison.OrdinalIgnoreCase)),
+                "Ultimate plan GUID must come from the installed list");
+            var second = BoostLabService.EnsureUltimatePerformancePlan(out _);
+            Assert(second == first, "Repeated Ultimate Performance lookup must reuse the same plan and never duplicate it");
+            Assert(!string.IsNullOrWhiteSpace(note1), "Ensure must return an explanatory note");
+        }
+        else
+        {
+            Assert(note1.Contains("could not be created", StringComparison.OrdinalIgnoreCase),
+                $"Missing Ultimate plan must explain honestly: {note1}");
+        }
+
+        var highResolved = BoostLabService.ResolvePerformancePlan(false);
+        Assert(plans.Any(p => p.Guid.Equals(highResolved.Guid, StringComparison.OrdinalIgnoreCase)),
+            $"Resolved High mode plan must exist on this PC: {highResolved.Guid}");
+        var ultimateResolved = BoostLabService.ResolvePerformancePlan(true);
+        Assert(plans.Any(p => p.Guid.Equals(ultimateResolved.Guid, StringComparison.OrdinalIgnoreCase)),
+            $"Resolved Ultimate mode plan must exist on this PC: {ultimateResolved.Guid}");
+        Assert(!string.IsNullOrWhiteSpace(highResolved.Name) && !string.IsNullOrWhiteSpace(ultimateResolved.Name),
+            "Resolved power plans must carry a display name");
+    });
+
+    Check("BoostLabService recognizes duplicated Ultimate Performance GUIDs by name and normalizes plan mode", () =>
+    {
+        Assert(BoostLabService.IsHighPerformancePlan("11111111-2222-3333-4444-555555555555", "Ultimate Performance"),
+            "Duplicated Ultimate Performance scheme (new GUID, same name) must count as high performance");
+        Assert(BoostLabService.IsHighPerformancePlan("11111111-2222-3333-4444-555555555555", "الأداء الفائق"),
+            "Localized Arabic Ultimate plan name must be recognized");
+        Assert(!BoostLabService.IsHighPerformancePlan("11111111-2222-3333-4444-555555555555", "Balanced"),
+            "Balanced plan must not count as high performance");
+        Assert(BoostLabService.NormalizePowerPlanMode("ultimate") == "ultimate", "ultimate mode must normalize");
+        Assert(BoostLabService.NormalizePowerPlanMode(" ULTIMATE ") == "ultimate", "ultimate mode must be case/space tolerant");
+        Assert(BoostLabService.NormalizePowerPlanMode("high") == "high", "high mode must normalize");
+        Assert(BoostLabService.NormalizePowerPlanMode(null) == "high", "null mode must default to high");
+        Assert(BoostLabService.NormalizePowerPlanMode("bogus") == "high", "unknown mode must default to high");
+        var settings = new AppSettings();
+        Assert(settings.PowerPlanMode == "high", "Default session power plan must remain High Performance");
+        var opts = new BoostOptions { UseUltimatePerformance = true };
+        Assert(opts.UseUltimatePerformance && opts.SwitchToHighPerfPowerPlan, "BoostOptions must carry Ultimate Performance choice");
+    });
+
+    Check("PubgInGameGraphicsService refuses backups outside its backup directory", () =>
+    {
+        var store = new JsonStore(Path.Combine(tempRoot, "pubg-backup-guard"));
+        var svc = new PubgInGameGraphicsService(store, new GameLoopInstallInfo());
+        var pointer = store.GetPath("backups", "pubg-ingame", "last-backup.txt");
+        if (File.Exists(pointer)) File.Delete(pointer);
+
+        var outside = Path.Combine(tempRoot, "outside.sav");
+        File.WriteAllText(outside, "GVAS");
+        svc.RememberBackup(outside);
+        Assert(!File.Exists(pointer), "Outside backup path must never be remembered");
+
+        var inside = Path.Combine(svc.BackupDirectory, "Active-test.sav");
+        File.WriteAllText(inside, "GVAS");
+        svc.RememberBackup(inside);
+        Assert(File.Exists(pointer) && File.ReadAllText(pointer).Trim() == Path.GetFullPath(inside),
+            "In-backup path must be remembered");
+
+        File.WriteAllText(pointer, outside);
+        var undo = svc.UndoLast();
+        Assert(undo.Steps.All(s => !s.Contains("outside.sav", StringComparison.OrdinalIgnoreCase)),
+            "Tampered pointer must never be used for restore");
+    });
+}
+finally
+{
+    try { Directory.Delete(tempRoot, recursive: true); } catch { }
+}
+
+Console.WriteLine($"\nTotal: {passed} passed, {failed} failed.");
+
+if (args.Contains("--live-adb"))
+{
+    Console.WriteLine("\n=== LIVE ADB (opt-in, affects the running GameLoop emulator) ===");
+    var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NITRO_TAC");
+    var liveStore = new JsonStore(appData);
+    var install = new GameLoopDetector().Detect(null);
+    var svc = new PubgInGameGraphicsService(liveStore, install);
+    try
+    {
+        var probe = svc.Probe();
+        Console.WriteLine($"PROBE found={probe.AdbFound} online={probe.DeviceOnline} version={probe.PubgVersion} save={probe.SavePath} read={probe.ReadAccess} write={probe.WriteAccess} root={probe.RootAvailable} note={probe.Note}");
+        var read = svc.Read();
+        Console.WriteLine($"READ ok={read.Ok}: {read.Message}");
+        if (args.Contains("--apply"))
+        {
+            var res = svc.Apply(new PubgInGameApplyRequest(6, 8, ClearAutoAdapt: true, LaunchAfter: true, WaitForGameAfterLaunch: true), p => Console.WriteLine("[progress] " + p));
+            Console.WriteLine($"APPLY success={res.Success} changed={res.Changed} readback={res.VerifiedReadback} afterLaunch={res.VerifiedAfterLaunch} menuConfirmed={res.InGameMenuConfirmed} backup={res.BackupPath}");
+            Console.WriteLine(res.Summary);
+            Console.WriteLine(res.Log);
+        }
+        if (args.Contains("--undo"))
+        {
+            var undo = svc.UndoLast(p => Console.WriteLine("[progress] " + p));
+            Console.WriteLine($"UNDO success={undo.Success}: {undo.Summary}");
+            Console.WriteLine(undo.Log);
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine("LIVE ERROR: " + ex);
+    }
+}
+
+return failed == 0 ? 0 : 1;
