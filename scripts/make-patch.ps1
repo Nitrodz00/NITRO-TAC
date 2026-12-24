@@ -10,6 +10,16 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+function Get-Sha256([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($path)
+        try {
+            return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Get-PayloadManifest([string]$root) {
     $rootFull = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/')
     if (-not (Test-Path -LiteralPath $rootFull)) { throw "Payload folder not found: $rootFull" }
@@ -18,7 +28,7 @@ function Get-PayloadManifest([string]$root) {
         if ($_.Extension -ieq '.pdb') { return }
         $rel = $_.FullName.Substring($rootFull.Length + 1).Replace('\', '/')
         if ($rel -match '(^|/)(\.nitrotac-update\.json|patch-manifest\.json)$') { return }
-        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hash = Get-Sha256 $_.FullName
         $map[$rel] = [PSCustomObject]@{
             Path = $rel
             Sha256 = $hash

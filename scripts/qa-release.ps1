@@ -16,6 +16,16 @@ function Fail([string]$message) {
     throw "QA release gate failed: $message"
 }
 
+function Get-Sha256([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($path)
+        try {
+            return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Normalize-VersionValue([string]$text) {
     if ([string]::IsNullOrWhiteSpace($text)) { return '' }
     $m = [regex]::Match($text, '\d+(\.\d+){0,3}')
@@ -131,13 +141,13 @@ try {
         if (-not (Test-Path -LiteralPath $installerPath)) { Fail "Installer $installerName was not created in dist\" }
         $installerInfo = Get-Item -LiteralPath $installerPath
         if ($installerInfo.Length -lt 1048576) { Fail "Installer $installerName is unexpectedly small ($($installerInfo.Length) bytes)" }
-        $installerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $installerHash = Get-Sha256 $installerPath
         if ($installerHash -notmatch '^[0-9a-f]{64}$') { Fail 'Installer SHA-256 is invalid' }
 
         $sums = @("$installerHash  $installerName")
         $existingPatches = @(Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Filter "NITRO_TAC_*_to_${version}_patch.zip" -ErrorAction SilentlyContinue | Sort-Object Name)
         foreach ($patch in $existingPatches) {
-            $patchHash = (Get-FileHash -LiteralPath $patch.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $patchHash = Get-Sha256 $patch.FullName
             $sums += "$patchHash  $($patch.Name)"
         }
         $sumsPath = Join-Path $root 'dist\SHA256SUMS.txt'
@@ -148,7 +158,7 @@ try {
                 $file = (($Matches[2]).Trim())
                 $target = Join-Path $root "dist\$file"
                 if (-not (Test-Path -LiteralPath $target)) { Fail "SHA256SUMS references missing file $file" }
-                $actual = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+                $actual = Get-Sha256 $target
                 if ($actual -ne $Matches[1].ToLowerInvariant()) { Fail "SHA-256 mismatch in SHA256SUMS.txt for $file" }
                 if ($file -eq $installerName) { $parsedHash = $actual }
             }

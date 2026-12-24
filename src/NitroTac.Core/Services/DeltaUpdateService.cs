@@ -330,6 +330,13 @@ public static class DeltaUpdateService
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         sb.AppendLine("$log = " + Quote(Path.GetFullPath(logPath)));
         sb.AppendLine("function Write-Log([string]$m) { try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('o') + ' ' + $m) -Encoding UTF8 } catch { } }");
+        sb.AppendLine("function Get-Sha256([string]$path) {");
+        sb.AppendLine("  $sha = [System.Security.Cryptography.SHA256]::Create()");
+        sb.AppendLine("  try {");
+        sb.AppendLine("    $stream = [System.IO.File]::OpenRead($path)");
+        sb.AppendLine("    try { return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose() }");
+        sb.AppendLine("  } finally { $sha.Dispose() }");
+        sb.AppendLine("}");
         sb.AppendLine("$source = " + Quote(staging));
         sb.AppendLine("$target = " + Quote(target));
         sb.AppendLine("$backup = " + Quote(backup));
@@ -421,7 +428,7 @@ public static class DeltaUpdateService
         sb.AppendLine("          if (-not (Test-Path -LiteralPath $src)) { throw \"Patch file missing $rel\" }");
         sb.AppendLine("          $expectedHash = [string]$hashes[$rel]");
         sb.AppendLine("          if ($expectedHash) {");
-        sb.AppendLine("            $actualHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.ToLowerInvariant()");
+        sb.AppendLine("            $actualHash = Get-Sha256 $src");
         sb.AppendLine("            if ($actualHash -ne $expectedHash) { throw \"Source hash mismatch $rel\" }");
         sb.AppendLine("          }");
         sb.AppendLine("          $dstDir = Split-Path -Parent $dst");
