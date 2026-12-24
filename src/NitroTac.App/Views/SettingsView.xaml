@@ -9,9 +9,10 @@
         <UniformGrid Columns="3" Margin="0,0,0,14">
             <Border Style="{StaticResource CardStyle}" Margin="0,0,10,0">
                 <StackPanel>
-                    <TextBlock x:Name="GuideTitle" Text="Quick start guide" Style="{StaticResource SectionTitleStyle}"/>
-                    <TextBlock x:Name="GuideDesc" Text="Learn where every setting lives and how Session Guard protects your PC." Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                    <Button x:Name="QuickStartBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open GUIDE QUICK START" HorizontalAlignment="Left" Click="OnOpenQuickStart"/>
+                    <TextBlock x:Name="GuideTitle" Text="Interactive guide" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBlock x:Name="GuideDesc" Text="14 interactive topics covering every screen, option and safety note." Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <Button x:Name="GuideBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open interactive guide (14 topics)" HorizontalAlignment="Left" Click="OnOpenGuide"/>
+                    <Button x:Name="QuickStartBtn" Style="{StaticResource SecondaryButtonStyle}" Content="Open GUIDE QUICK START" HorizontalAlignment="Left" Margin="0,8,0,0" Click="OnOpenQuickStart"/>
                 </StackPanel>
             </Border>
 

@@ -87,6 +87,60 @@ public static class GameLoopKeymapTransform
 
     private const string TopLevelPattern = @"<(KeyMapping|KeyMappingEx)\b(?:[^>]*?/>|[^>]*?>.*?</\1>)";
 
+    private static readonly Regex TriggerOffsetAttr = new(@"\s+RawInputOffset\s*=\s*""[^""]*""", RegexOptions.Compiled);
+    private static readonly Regex CoordinateAttr = new(@"\b(Point_X|Point_Y|Click_X|Click_Y)=""([^""]*)""", RegexOptions.Compiled);
+    private static readonly Regex AnyCoordinateAttr = new(@"\b(Point_X|Point_Y|Click_X|Click_Y)=""(?:[^""]*)""", RegexOptions.Compiled);
+
+    /// <summary>
+    /// True when the XML stored in Configs.db still represents the intended keymap. GameLoop's
+    /// third-party DB triggers (glsuite/xdperf) inject extra attributes such as
+    /// RawInputOffset="0.000000" after insert/update, so raw string equality reports a false
+    /// failure even though every coordinate and key was written correctly.
+    /// </summary>
+    public static bool IsStoredEquivalent(string? stored, string? expected)
+    {
+        if (string.IsNullOrWhiteSpace(stored) || string.IsNullOrWhiteSpace(expected)) return false;
+        if (string.Equals(stored, expected, StringComparison.Ordinal)) return true;
+
+        var a = TriggerOffsetAttr.Replace(stored, string.Empty);
+        var b = TriggerOffsetAttr.Replace(expected, string.Empty);
+        if (string.Equals(a, b, StringComparison.Ordinal)) return true;
+
+        var headerA = Regex.Match(a, @"<KeyMapSolution\b[^>]*>");
+        var headerB = Regex.Match(b, @"<KeyMapSolution\b[^>]*>");
+        if (!headerA.Success || !headerB.Success) return false;
+        if (!string.Equals(headerA.Value, headerB.Value, StringComparison.Ordinal)) return false;
+
+        var elementsA = Regex.Matches(a, TopLevelPattern, RegexOptions.Singleline);
+        var elementsB = Regex.Matches(b, TopLevelPattern, RegexOptions.Singleline);
+        if (elementsA.Count != elementsB.Count) return false;
+        for (var i = 0; i < elementsA.Count; i++)
+        {
+            if (!ElementEquivalent(elementsA[i].Value, elementsB[i].Value)) return false;
+        }
+        return true;
+    }
+
+    private static bool ElementEquivalent(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.Ordinal)) return true;
+        var restA = AnyCoordinateAttr.Replace(a, m => m.Groups[1].Value + "=\"\"");
+        var restB = AnyCoordinateAttr.Replace(b, m => m.Groups[1].Value + "=\"\"");
+        if (!string.Equals(restA, restB, StringComparison.Ordinal)) return false;
+
+        var coordsA = CoordinateAttr.Matches(a);
+        var coordsB = CoordinateAttr.Matches(b);
+        if (coordsA.Count != coordsB.Count) return false;
+        for (var i = 0; i < coordsA.Count; i++)
+        {
+            if (!double.TryParse(coordsA[i].Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var va) ||
+                !double.TryParse(coordsB[i].Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var vb))
+                return false;
+            if (Math.Abs(va - vb) > 1e-6) return false;
+        }
+        return true;
+    }
+
     public static string? ResolveBaseKeymapPath(string? explicitPath = null)
     {
         if (!string.IsNullOrWhiteSpace(explicitPath) && File.Exists(explicitPath)) return explicitPath;
@@ -607,7 +661,7 @@ public sealed class GameLoopKeymapProfileService
             var stored = GameLoopKeymapImportService.ReadRow(conn, dataKey);
             var modeAfter = GameLoopKeymapImportService.ReadRow(conn, GameLoopKeymapTransform.ModeKey);
             var lastAfter = GameLoopKeymapImportService.ReadRow(conn, GameLoopKeymapTransform.LastModeKey);
-            var keymapVerified = stored == transformed &&
+            var keymapVerified = GameLoopKeymapTransform.IsStoredEquivalent(stored, transformed) &&
                                  VerifyModePointsTo(modeAfter, solutionId) &&
                                  lastAfter == GameLoopKeymapImportService.KeymapModeId.ToString();
 

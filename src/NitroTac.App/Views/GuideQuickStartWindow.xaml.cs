@@ -47,8 +47,8 @@ public partial class GuideQuickStartWindow : Window
         SkipBtn.Content = rtl ? "تخطي الدليل" : "SKIP GUIDE";
         ContinueBtn.Content = rtl ? "متابعة" : "CONTINUE";
         FooterNote.Text = rtl
-            ? "اضغط CONTINUE لفتح اللوحة الرئيسية. يمكنك إعادة فتح هذا الدليل لاحقاً من الإعداد والصحة ← دليل البدء السريع. زر SKIP GUIDE يغلق الترحيب ولن يظهر مجدداً."
-            : "Press CONTINUE to open the main dashboard. You can reopen this guide anytime from Health & Setup → Quick start guide. SKIP GUIDE closes this welcome and won't show it again.";
+            ? "اضغط CONTINUE لفتح اللوحة الرئيسية. يمكنك إعادة فتح الدليل التفاعلي ذي 14 موضوعاً أو هذا الترحيب لاحقاً من الإعداد والصحة. زر SKIP GUIDE يغلق الترحيب ولن يظهر مجدداً."
+            : "Press CONTINUE to open the main dashboard. You can reopen the 14-topic interactive guide or this welcome anytime from Health & Setup. SKIP GUIDE closes this welcome and won't show it again.";
 
         BuildSide(rtl);
         BuildContent(rtl);
@@ -157,8 +157,8 @@ public partial class GuideQuickStartWindow : Window
         SideHost.Children.Add(new TextBlock
         {
             Text = rtl
-                ? "نصيحة: يمكنك إعادة فتح هذا الدليل في أي وقت من الإعداد والصحة ← دليل البدء السريع."
-                : "Tip: You can reopen this guide anytime from Health & Setup → Quick start guide.",
+                ? "نصيحة: يمكنك إعادة فتح الدليل التفاعلي (14 موضوعاً) أو هذا الترحيب في أي وقت من الإعداد والصحة."
+                : "Tip: You can reopen the 14-topic interactive guide or this welcome anytime from Health & Setup.",
             FontSize = 10.8,
             Foreground = muted,
             TextWrapping = TextWrapping.Wrap,

@@ -31,7 +31,9 @@ public partial class App : Application
         IsSmokeTest = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
         var startInTray = IsSmokeTest || e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
         var skipUpdateCheck = IsSmokeTest || e.Args.Any(a => a.Equals("--skip-update-check", StringComparison.OrdinalIgnoreCase));
-        _singleInstanceMutex = new Mutex(true, @"Local\NitroTac_SingleInstance_v1", out var createdNew);
+        _singleInstanceMutex = new Mutex(true,
+            IsSmokeTest ? @"Local\NitroTac_SingleInstance_Smoke_v1" : @"Local\NitroTac_SingleInstance_v1",
+            out var createdNew);
         if (!createdNew)
         {
             if (!startInTray)
@@ -84,6 +86,25 @@ public partial class App : Application
             if (quickStart.ShowDialog() != true)
             {
                 Shutdown(0);
+                return;
+            }
+        }
+
+        if (IsSmokeTest)
+        {
+            try
+            {
+                _ = new GuideWindow();
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.AppendAllText(State.Store.GetPath("error.log"),
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Smoke test guide initialization failed: {ex}\n{new string('-', 60)}\n");
+                }
+                catch { }
+                Shutdown(1);
                 return;
             }
         }

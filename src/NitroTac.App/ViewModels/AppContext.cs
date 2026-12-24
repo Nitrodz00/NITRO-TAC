@@ -438,6 +438,12 @@ public sealed class AppContextState : IDisposable
                     Step("Closing GameLoop completely (processes + service)...",
                         "إغلاق GameLoop بالكامل (العمليات + الخدمة)...");
 
+                // Ask the guest to stop PUBG and flush its filesystem before the emulator is
+                // terminated, so cached save writes are not lost when the process is killed.
+                var flushNote = await Task.Run(() => probeSvc.FlushGuestBeforeClose());
+                if (pubgReq != null || !flushNote.StartsWith("Guest flush before close skipped", StringComparison.Ordinal))
+                    Step(flushNote, flushNote);
+
                 var closeRes = await Task.Run(() => SystemIntegrationService.CloseGameLoopAll());
                 closeMessage = closeRes.Message;
                 if (closeRes.RemainingProcesses.Count > 0)

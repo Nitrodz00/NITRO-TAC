@@ -1041,6 +1041,12 @@ try
         Assert(!PubgSaveCodec.TryRead(missing, out _, out var e2) && e2.Contains("has not saved"), "Missing property should be reported as not saved: " + e2);
         var dup = BuildSave(2, 4, 2, 2, 0).Concat(BuildProp("BattleFPS", "IntProperty", BitConverter.GetBytes(6))).ToArray();
         Assert(!PubgSaveCodec.TryRead(dup, out _, out var e3) && e3.Contains("multiple"), "Duplicate record must be rejected: " + e3);
+        var bareHeader = "GVAS"u8.ToArray();
+        Assert(!PubgSaveCodec.IsGvas(bareHeader), "A 4-byte GVAS header is not a valid save");
+        Assert(!PubgSaveCodec.TryRead(bareHeader, out _, out var e4) && e4.Contains("truncated") && e4.Contains("GVAS"),
+            "Header-only GVAS must be reported as truncated, not as a non-GVAS file: " + e4);
+        var barePatch = PubgSaveCodec.Patch(bareHeader, 8, 8, 6, 6, true);
+        Assert(!barePatch.Ok && barePatch.Error.Contains("truncated"), "Truncated save must be refused with a truncated error: " + barePatch.Error);
     });
 
     Check("PubgGraphicsTierCatalog maps labels, validates ranges and warns on heavy combos", () =>
@@ -1400,6 +1406,73 @@ try
         Assert(File.Exists(backupPath), "Restore must keep the backup file");
         Assert(!File.Exists(Path.Combine(dataDir, "keymap_applied_profile.json")) && svc.ReadAppliedProfileId() == null, "Applied profile record must be cleared after restore");
         Assert(svc.RestoreOriginal().Success, "Restore from the kept backup should remain repeatable");
+    });
+
+    Check("GameLoopKeymapTransform.IsStoredEquivalent tolerates GameLoop trigger rewrite but rejects real changes", () =>
+    {
+        var profile = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        var expected = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, profile, null, out _, out _);
+        var anchor = expected.IndexOf(" Offset=\"2000\"", StringComparison.Ordinal);
+        Assert(anchor > 0, "Fixture assumption: bundled template must contain Offset=\"2000\"");
+        var gt = expected.IndexOf('>', anchor);
+        var slash = gt > 0 && expected[gt - 1] == '/' ? gt - 1 : gt;
+        var injected = expected[..slash] + " RawInputOffset=\"0.000000\"" + expected[slash..];
+        Assert(injected != expected && injected.Contains(" RawInputOffset=\"0.000000\""), "Trigger simulation did not alter XML");
+        Assert(GameLoopKeymapTransform.IsStoredEquivalent(injected, expected), "Trigger-injected attribute must still verify");
+        Assert(GameLoopKeymapTransform.IsStoredEquivalent(expected, injected), "Equivalence must be symmetric");
+
+        var m = System.Text.RegularExpressions.Regex.Match(injected, "Point_X=\"([^\"]*)\"");
+        Assert(m.Success, "Expected a Point_X attribute");
+        var v = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var movedValue = (v + 0.01).ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture);
+        var moved = injected[..m.Groups[1].Index] + movedValue + injected[(m.Groups[1].Index + m.Groups[1].Length)..];
+        Assert(!GameLoopKeymapTransform.IsStoredEquivalent(moved, expected), "A moved pin must fail verification");
+        Assert(!GameLoopKeymapTransform.IsStoredEquivalent("", expected) && !GameLoopKeymapTransform.IsStoredEquivalent("ORIGINAL_XML", expected),
+            "Empty/unrelated XML must fail verification");
+        Assert(!GameLoopKeymapTransform.IsStoredEquivalent(expected, expected.Replace("SolutionName=\"", "SolutionName=\"X")),
+            "A different solution header must fail verification");
+    });
+
+    Check("Keymap services verify stored XML even when GameLoop glsuite trigger injects RawInputOffset", () =>
+    {
+        var db = CreateKeymapTestDb(Path.Combine(tempRoot, "profile-trigger.db"));
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+CREATE TRIGGER glsuite_keep_camera_offset AFTER INSERT ON key_map_configs_cache_official
+WHEN substr(NEW.key, 1, 12) = 'keymap_data.' AND instr(NEW.value0, ' Offset=""2000""') > 0 AND instr(NEW.value0, ' RawInputOffset=') = 0 AND instr(substr(NEW.value0, instr(NEW.value0, ' Offset=""2000""')), '>') > 0
+BEGIN
+  UPDATE key_map_configs_cache_official
+  SET value0 = (SELECT substr(v, 1, k - 1) || ' RawInputOffset=""0.000000""' || substr(v, k)
+    FROM (SELECT v, g - (substr(v, g - 1, 1) = '/') AS k FROM (SELECT NEW.value0 AS v, instr(NEW.value0, ' Offset=""2000""') + instr(substr(NEW.value0, instr(NEW.value0, ' Offset=""2000""')), '>') - 1 AS g)))
+  WHERE rowid = NEW.rowid;
+END;";
+            cmd.ExecuteNonQuery();
+        }
+
+        var dataDir = Path.Combine(tempRoot, "profile-trigger-data");
+        var svc = new GameLoopKeymapProfileService(db, dataDir, baseKeymapPath);
+        var profile = PerspectiveProfileCatalog.FindById("ipad-1440x1080")!;
+        var res = svc.Apply(profile);
+        Assert(res.Success && res.GameLoopApplied, "Profile apply must verify despite trigger rewrite: " + res.Message);
+        var dataKey = GameLoopKeymapTransform.KeymapDataKeyPrefix + res.SolutionId;
+        var stored = ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k", ("$k", dataKey));
+        Assert(stored.Contains(" RawInputOffset=\"0.000000\"", StringComparison.Ordinal), "Test trigger did not fire; fixture invalid");
+        var expected = GameLoopKeymapTransform.TransformSolution(baseTemplate.SolutionXml, profile, null, out _, out _);
+        Assert(GameLoopKeymapTransform.IsStoredEquivalent(stored, expected), "Stored XML must remain equivalent after trigger rewrite");
+        Assert(svc.ReadAppliedProfileId() == profile.Id, "Applied profile record must be written after verification");
+
+        var ready = Path.Combine(tempRoot, "ready-trigger.xml");
+        File.WriteAllText(ready,
+            "<KeyMapFileData><Screenshot><RawData>AQIDBA==</RawData></Screenshot>" +
+            "<KeyMapSolution SolutionID=\"555111\" SolutionName=\"Trigger Layout\"><Key Offset=\"2000\"/></KeyMapSolution></KeyMapFileData>");
+        var imported = GameLoopKeymapImportService.ImportReadyKeymap(ready, db);
+        Assert(imported.Success, "Ready keymap import must verify despite trigger rewrite: " + imported.Message);
+        var importedStored = ReadDbScalar(db, "SELECT value0 FROM key_map_configs_cache_official WHERE key = $k",
+            ("$k", "keymap_data.unlogin.com.tencent.ig.5.555111"));
+        Assert(importedStored.Contains(" RawInputOffset=\"0.000000\"", StringComparison.Ordinal), "Test trigger did not fire for import; fixture invalid");
     });
 
     Check("GameLoopKeymapProfileService reports missing Configs.db without claiming success", () =>

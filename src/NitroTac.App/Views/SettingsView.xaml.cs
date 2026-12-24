@@ -20,10 +20,13 @@ public partial class SettingsView : UserControl
 
         TitleText.Text = isAr ? "الإعداد والصحة" : "Health & Setup";
         DescText.Text = isAr
-            ? "دليل البدء السريع، اختصارات سطح المكتب، اللغة، أوضاع أثناء اللعب (كلها مجانية)، وإدارة إقلاع GameLoop."
-            : "Guide, desktop shortcuts, language, while-you-play app modes (all FREE), and GameLoop startup management.";
-        GuideTitle.Text = isAr ? "دليل البدء السريع" : "Quick start guide";
-        GuideDesc.Text = isAr ? "تعرّف على أماكن الإعدادات وكيف يحمي حارس الجلسة جهازك." : "Learn where every setting lives and how Session Guard protects your PC.";
+            ? "الدليل التفاعلي، اختصارات سطح المكتب، اللغة، أوضاع أثناء اللعب (كلها مجانية)، وإدارة إقلاع GameLoop."
+            : "Interactive guide, desktop shortcuts, language, while-you-play app modes (all FREE), and GameLoop startup management.";
+        GuideTitle.Text = isAr ? "الدليل التفاعلي" : "Interactive guide";
+        GuideDesc.Text = isAr
+            ? "14 موضوعاً تفاعلياً تشرح كل شاشة وكل خيار وكل ملاحظة أمان."
+            : "14 interactive topics covering every screen, option and safety note.";
+        GuideBtn.Content = isAr ? "فتح الدليل التفاعلي (14 موضوعاً)" : "Open interactive guide (14 topics)";
         QuickStartBtn.Content = isAr ? "فتح GUIDE QUICK START" : "Open GUIDE QUICK START";
         ShortcutTitle.Text = isAr ? "اختصار اللعبة على سطح المكتب" : "Desktop game shortcut";
         ShortcutDesc.Text = isAr
@@ -115,6 +118,16 @@ public partial class SettingsView : UserControl
         if (App.State.Settings.Language == next) return;
         App.State.Settings.Language = next;
         App.State.SaveSettings();
+    }
+
+    private void OnOpenGuide(object sender, RoutedEventArgs e)
+    {
+        var win = new GuideWindow
+        {
+            Owner = Window.GetWindow(this),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        win.ShowDialog();
     }
 
     private void OnOpenQuickStart(object sender, RoutedEventArgs e)

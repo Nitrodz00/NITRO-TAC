@@ -37,7 +37,7 @@ Phase 1 focused on version unification, the QA release gate, update/patch harden
 
 | File | Change | Reason |
 | --- | --- | --- |
-| `src/NitroTac.App/Views/GuideWindow.xaml`, `GuideWindow.xaml.cs` | Deleted. | Proven dead old guide window; active `GuideQuickStartWindow` and `MouseKeysView` guide dialog remain intact. |
+| `src/NitroTac.App/Views/GuideWindow.xaml`, `GuideWindow.xaml.cs` | Deleted in 3.3.0, then restored in 3.3.1. | The deletion was a mistake: it was the active 14-topic interactive guide reachable from Health & Setup. It is restored and now opened from the dedicated **Open interactive guide (14 topics)** button, and the smoke test initializes it. |
 | `src/NitroTac.Core/Services/BoostLabService.cs`, `HardwareTelemetryService.cs` | Explicitly discard unused P/Invoke results; fixed `IntPtr` construction. | Clean analyzer findings without changing behavior. |
 | `src/NitroTac.App/ViewModels/AppContext.cs`, `MainWindow.xaml.cs`, `SettingsView.xaml.cs` | Centralized music toggle/volume persistence in `AppContextState.ToggleMusic` / `StepMusicVolume`. | Remove duplicated business logic shared by sidebar and settings. |
 | `src/NitroTac.App/Views/SettingsView.xaml` | OBS/Discord/Chrome cards reuse `SectionTitleStyle` and `MutedLabelStyle`. | Unify repeated settings-card element styling with identical appearance. |

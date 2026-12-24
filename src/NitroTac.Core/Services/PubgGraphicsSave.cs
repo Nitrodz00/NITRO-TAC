@@ -178,8 +178,15 @@ public static class PubgSaveCodec
 {
     public const int CurrentSchema = 1;
 
-    public static bool IsGvas(byte[] data) =>
-        data.Length >= 8 && data[0] == (byte)'G' && data[1] == (byte)'V' && data[2] == (byte)'A' && data[3] == (byte)'S';
+    private static bool HasGvasMagic(byte[] data) =>
+        data.Length >= 4 && data[0] == (byte)'G' && data[1] == (byte)'V' && data[2] == (byte)'A' && data[3] == (byte)'S';
+
+    public static bool IsGvas(byte[] data) => data.Length >= 8 && HasGvasMagic(data);
+
+    private static string DescribeNonGvas(byte[] data) =>
+        HasGvasMagic(data) && data.Length < 8
+            ? $"Active.sav is truncated ({data.Length} bytes — only the GVAS header is present)."
+            : "Not a GVAS save file.";
 
     public static bool TryRead(byte[] data, out PubgSaveValues? values, out string error)
     {
@@ -187,7 +194,7 @@ public static class PubgSaveCodec
         error = string.Empty;
         if (!IsGvas(data))
         {
-            error = "Not a GVAS save file.";
+            error = DescribeNonGvas(data);
             return false;
         }
         if (!TryLocateInt(data, "LobbyFPS", out var lobbyFps, out error) ||
@@ -216,7 +223,7 @@ public static class PubgSaveCodec
     public static PubgSavePatchResult Patch(byte[] original, int? lobbyFps, int? battleFps, int? lobbyQuality, int? battleQuality, bool clearAutoAdapt = true)
     {
         if (!IsGvas(original))
-            return new PubgSavePatchResult { Ok = false, Error = "Not a GVAS save file." };
+            return new PubgSavePatchResult { Ok = false, Error = DescribeNonGvas(original) };
         if (!TryRead(original, out _, out var readError))
             return new PubgSavePatchResult { Ok = false, Error = readError };
 

@@ -199,7 +199,7 @@ public static class GameLoopKeymapImportService
             tx.Commit();
 
             var stored = ReadRow(conn, $"keymap_data.unlogin.{UserPkg}.{KeymapModeId}.{solutionId}");
-            if (stored != solutionXml)
+            if (!GameLoopKeymapTransform.IsStoredEquivalent(stored, solutionXml))
             {
                 return new KeymapImportResult(false,
                     "Keymap was written but could not be verified in Configs.db.", solutionId, solutionName, 0);

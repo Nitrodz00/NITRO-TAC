@@ -146,6 +146,37 @@ public sealed class PubgInGameGraphicsService
         return false;
     }
 
+    /// <summary>
+    /// Best-effort guest flush before GameLoop is terminated: stop PUBG if running and sync the
+    /// Android filesystem so cached writes (Active.sav) reach disk instead of being lost when the
+    /// emulator process is killed. Never throws; returns a step note.
+    /// </summary>
+    public string FlushGuestBeforeClose()
+    {
+        try
+        {
+            if (!Connect(out var note)) return "Guest flush before close skipped: " + note;
+            var pid = Adb($"-s {Serial} shell pidof {Package}");
+            if (!string.IsNullOrWhiteSpace(pid.StdOut))
+            {
+                Adb($"-s {Serial} shell am force-stop {Package}", 10000);
+                for (var i = 0; i < 10; i++)
+                {
+                    Thread.Sleep(300);
+                    if (string.IsNullOrWhiteSpace(Adb($"-s {Serial} shell pidof {Package}").StdOut)) break;
+                }
+            }
+            var sync = Adb($"-s {Serial} shell sync", 10000);
+            return sync.Succeeded
+                ? "Guest filesystem flushed before closing GameLoop (PUBG stopped if running + sync)."
+                : "Guest flush before close returned: " + sync.Combined.Trim();
+        }
+        catch (Exception ex)
+        {
+            return "Guest flush before close skipped: " + ex.Message;
+        }
+    }
+
     /// <summary>Reports whether PUBG is currently running inside GameLoop (requires the ADB bridge online).</summary>
     public bool TryGetPubgRunning(out bool running, out string note)
     {
@@ -415,7 +446,25 @@ public sealed class PubgInGameGraphicsService
         var backupPath = Path.Combine(_backupDir, $"Active-{stamp}-{Guid.NewGuid():N}.sav");
         if (!Pull(savePath!, backupPath, out error)) { Step(error); return Fail(error); }
         var original = File.ReadAllBytes(backupPath);
-        if (!PubgSaveCodec.TryRead(original, out var before, out error)) { Step(error); return Fail(error); }
+        if (!PubgSaveCodec.TryRead(original, out var before, out error))
+        {
+            var corruptError = error;
+            Step($"Device Active.sav is not readable: {corruptError} (pulled copy kept at {backupPath})");
+            var recovery = FindLatestValidBackup(backupPath, out var recoveryValues);
+            if (recovery == null)
+            {
+                return Fail($"Active.sav on the device is unreadable ({corruptError}) and no valid local backup was found. Launch PUBG once so it rebuilds the save, then retry.");
+            }
+            Step($"Restoring the latest valid NITRO TAC backup: {Path.GetFileName(recovery)}");
+            if (!RestoreBackupFile(recovery, savePath!))
+            {
+                return Fail($"Active.sav on the device is unreadable ({corruptError}) and restoring the latest valid backup did not verify. Backup kept at: {recovery}");
+            }
+            backupPath = recovery;
+            original = File.ReadAllBytes(backupPath);
+            before = recoveryValues;
+            Step("Latest valid backup restored to the device and verified byte-identical.");
+        }
         RememberBackup(backupPath);
         Step($"Backup created: {backupPath} ({original.Length} bytes)");
         Step($"Before: {before}");
@@ -461,6 +510,9 @@ public sealed class PubgInGameGraphicsService
                     }
                 }
                 Step($"Patched on device: {string.Join("; ", patch.Changes)}");
+                Step(ResetSavePermissions(savePath)
+                    ? "Save permissions set to 666 so PUBG can keep writing Active.sav."
+                    : "Could not confirm Active.sav permissions (chmod 666); PUBG may need to recreate the save.");
             }
 
             // Flush the guest filesystem cache before read-back/relaunch. Without sync, killing the
@@ -606,6 +658,7 @@ public sealed class PubgInGameGraphicsService
                 if (!cat.Succeeded) return false;
                 remoteTmp = null;
             }
+            ResetSavePermissions(savePath);
             Adb($"-s {Serial} shell sync", 15000);
             Thread.Sleep(400);
             var local = Path.Combine(Path.GetTempPath(), $"nitrotac-verify-{Guid.NewGuid():N}.sav");
@@ -630,6 +683,38 @@ public sealed class PubgInGameGraphicsService
                 try { Adb($"-s {Serial} shell rm -f \"{remoteTmp}\"", 5000); } catch { }
             }
         }
+    }
+
+    private string? FindLatestValidBackup(string? excludePath, out PubgSaveValues? values)
+    {
+        values = null;
+        if (!Directory.Exists(_backupDir)) return null;
+        var exclude = string.IsNullOrWhiteSpace(excludePath) ? null : Path.GetFullPath(excludePath);
+        foreach (var file in Directory.EnumerateFiles(_backupDir, "Active-*.sav")
+                     .Where(IsInsideBackupDir)
+                     .OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            try
+            {
+                if (exclude != null && string.Equals(Path.GetFullPath(file), exclude, StringComparison.OrdinalIgnoreCase)) continue;
+                if (PubgSaveCodec.TryRead(File.ReadAllBytes(file), out var parsed, out _))
+                {
+                    values = parsed;
+                    return file;
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private bool ResetSavePermissions(string savePath)
+    {
+        // After adb push/mv Active.sav is owned by shell; PUBG runs as a separate app uid, so it
+        // must stay world-writable like the other SaveGames files or the game cannot save.
+        Adb($"-s {Serial} shell chmod 666 \"{savePath}\"", 5000);
+        var mode = Adb($"-s {Serial} shell stat -c %a \"{savePath}\"", 5000).StdOut.Trim();
+        return mode == "666";
     }
 
     private bool IsInsideBackupDir(string? path)
@@ -658,20 +743,16 @@ public sealed class PubgInGameGraphicsService
         var pointer = _store.GetPath("backups", "pubg-ingame", "last-backup.txt");
         if (File.Exists(pointer))
         {
-            // A tampered/stale pointer must never let UndoLast push an arbitrary local file to the device.
+            // A tampered/stale/corrupt pointer must never let UndoLast push an arbitrary or
+            // truncated local file to the device.
             var candidate = File.ReadAllText(pointer).Trim();
-            if (IsInsideBackupDir(candidate) && File.Exists(candidate))
+            if (IsInsideBackupDir(candidate) && File.Exists(candidate) &&
+                PubgSaveCodec.TryRead(File.ReadAllBytes(candidate), out _, out _))
                 backupPath = candidate;
         }
-        if (backupPath == null && Directory.Exists(_backupDir))
-        {
-            backupPath = Directory.EnumerateFiles(_backupDir, "Active-*.sav")
-                .Where(IsInsideBackupDir)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-        }
+        backupPath ??= FindLatestValidBackup(null, out _);
         if (backupPath == null || !File.Exists(backupPath))
-            return Fail("No in-game graphics backup exists yet.");
+            return Fail("No valid in-game graphics backup exists yet.");
 
         if (!ResolveSave(out var savePath, out var error)) { Step(error); return Fail(error); }
         Step($"Restoring backup: {backupPath}");
@@ -679,8 +760,11 @@ public sealed class PubgInGameGraphicsService
         var ok = RestoreBackupFile(backupPath, savePath!);
         Step(ok ? "Backup pushed and verified byte-identical on the device." : "Restore failed or verification mismatch.");
         PubgSaveValues? values = null;
-        if (ok && PubgSaveCodec.TryRead(File.ReadAllBytes(backupPath), out values, out _))
+        if (ok && PubgSaveCodec.TryRead(File.ReadAllBytes(backupPath), out var restoredValues, out _))
+        {
+            values = restoredValues;
             Step($"Restored values: {values}");
+        }
         return new PubgInGameApplyResult
         {
             Success = ok, Changed = ok, VerifiedReadback = ok, BackupPath = backupPath, After = values,
