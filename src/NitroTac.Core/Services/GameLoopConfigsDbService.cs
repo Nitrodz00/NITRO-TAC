@@ -82,7 +82,7 @@ public sealed class GameLoopConfigsDbService
             if (!hasValue)
                 return PreflightResult.Fail(
                     "Configs.db 'configs' table has no 'value' column — unknown GameLoop schema, write refused.");
-            return PreflightResult.Ok(tables.Count);
+            return PreflightResult.Success(tables.Count);
         }
         catch (Exception ex)
         {
@@ -92,7 +92,7 @@ public sealed class GameLoopConfigsDbService
 
     public sealed record PreflightResult(bool Ok, string Error, int TableCount)
     {
-        internal static PreflightResult Ok(int tables) => new(true, string.Empty, tables);
+        internal static PreflightResult Success(int tables) => new(true, string.Empty, tables);
         internal static PreflightResult Fail(string error) => new(false, error, 0);
     }
 
@@ -119,9 +119,9 @@ public sealed class GameLoopConfigsDbService
     public bool ApplyDisplaySettings(
         DisplayProfile profile,
         out string statusNote,
-        bool applyAspect = true,
-        double? canvasAspect = null,
-        bool enforceWriteGate = true)
+        bool applyAspect,
+        double? canvasAspect,
+        bool enforceWriteGate)
     {
         if (!Exists)
         {
@@ -150,21 +150,22 @@ public sealed class GameLoopConfigsDbService
 
         try
         {
-            CreateSafetyBackup();
-
             // Hoist the write targets so they can be re-verified on an independent read-only connection
             // after the writer is disposed.
-            int targetClarity, targetWidth, targetHeight, targetAspect, userSelectAspect, pubgResolution;
+            int targetClarity, targetWidth, targetHeight, targetAspect, pubgResolution;
+            bool userSelectAspect;
             int? renderQuality;
             bool anyUpdated = false;
+            var width = profile.Width;
+            var height = profile.Height;
 
             using (var conn = OpenConnection())
             {
+                // Fold any existing WAL first, then snapshot the consistent main database before writing.
                 Checkpoint(conn);
+                SnapshotSafetyBackup();
                 using var tx = conn.BeginTransaction();
 
-                var width = profile.Width;
-                var height = profile.Height;
                 targetClarity = GameLoopDisplayMapping.ClarityForProfile(profile.ClarityGear, width, height);
                 var aspect = canvasAspect ?? GameLoopDisplayMapping.AspectRatioFor(profile.IpadViewMode);
                 (targetWidth, targetHeight) = GameLoopDisplayMapping.TargetDimensions(profile.ClarityGear, width, height, aspect);
@@ -349,9 +350,9 @@ public sealed class GameLoopConfigsDbService
 
         try
         {
-            CreateSafetyBackup();
             using var conn = OpenConnection();
             Checkpoint(conn);
+            SnapshotSafetyBackup();
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "UPDATE key_map_configs_cache_official SET value0 = '5' WHERE key = 'lastmodeid.unlogin.com.tencent.ig'";
@@ -390,11 +391,19 @@ public sealed class GameLoopConfigsDbService
             return false;
         }
 
+        var schema = PreflightSchemaCheck();
+        if (!schema.Ok)
+        {
+            statusNote = schema.Error + " Update GameLoop or verify the installation, then retry.";
+            DiagnosticLogger.Log("Configs.db", "Device schema gate blocked: " + schema.Error);
+            return false;
+        }
+
         try
         {
-            CreateSafetyBackup();
             using var conn = OpenConnection();
             Checkpoint(conn);
+            SnapshotSafetyBackup();
             using var tx = conn.BeginTransaction();
 
             var raw = ReadConfigValue(conn, "androws.com.tencent.ig.guest_config");
@@ -436,8 +445,9 @@ public sealed class GameLoopConfigsDbService
     /// Rotating timestamped safety pool (LOW-03): before each write phase the database is snapshotted
     /// to .nitrotac.yyyyMMdd_HHmmss.bak next to it, keeping only the newest RotatingBackupPoolSize
     /// snapshots. The legacy .nitrotac.bak is also maintained for older tooling that looks for it.
+    /// Call this after any WAL checkpoint so the snapshot reflects the committed main database.
     /// </summary>
-    private void CreateSafetyBackup()
+    public void SnapshotSafetyBackup()
     {
         try
         {
@@ -450,11 +460,12 @@ public sealed class GameLoopConfigsDbService
             if (!File.Exists(legacy))
                 File.Copy(_dbPath, legacy, overwrite: false);
 
-            PruneRotatingBackups();
+            PruneRotatingBackups(_dbPath);
         }
-        catch
+        catch (Exception ex)
         {
             // A failed snapshot must never block the write itself (the database remains the source).
+            DiagnosticLogger.Log("Configs.db", "Safety backup failed: " + ex.Message);
         }
     }
 
@@ -464,18 +475,17 @@ public sealed class GameLoopConfigsDbService
         var dir = Path.GetDirectoryName(dbPath);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
         var candidates = Directory.EnumerateFiles(dir, "*.bak")
-            .Where(f => f.StartsWith(RotatingBackupPrefix, StringComparison.OrdinalIgnoreCase) &&
-                        f.EndsWith(RotatingBackupSuffix, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(File.GetLastWriteTimeUtc)
+            .Select(f => (FullPath: f, Name: Path.GetFileName(f)))
+            .Where(x => x.Name.StartsWith(RotatingBackupPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        x.Name.EndsWith(RotatingBackupSuffix, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.FullPath)
             .ToList();
-        var excess = candidates.Count - RotatingBackupPoolSize;
-        for (int i = 0; i < excess; i++)
+        for (int i = RotatingBackupPoolSize; i < candidates.Count; i++)
         {
             try { File.Delete(candidates[i]); } catch { }
         }
     }
-
-    private void PruneRotatingBackups() => PruneRotatingBackups(_dbPath);
 
     /// <summary>Read-write connection with a 15 s busy timeout so a transient GameLoop writer is retried, not raced.</summary>
     private SqliteConnection OpenConnection()

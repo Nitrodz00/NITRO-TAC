@@ -6,24 +6,25 @@ namespace NitroTac.Core.Services;
 public sealed record DiagnosticEntry(DateTimeOffset Timestamp, string Area, string Message);
 
 /// <summary>
-/// In-memory diagnostic ring plus an optional append-only file (%APPDATA%\NITRO_TAC\diagnostics.log).
-/// Replaces the silent "swallow and forget" culture on user-facing apply/update/ADB/DB paths: every
-/// meaningful failure is recorded with an actionable reason, surfaced to the status bar, and included
-/// in the "Create log" output. The ring is bounded so it can never grow without limit.
+/// In-memory diagnostic ring plus an append-only size-capped file (%APPDATA%\NITRO_TAC\diagnostics.log).
+/// Records meaningful failures from apply/update/ADB/DB paths with an actionable reason, surfaces them
+/// in the status bar, and includes them in the "Create log" report. Both the in-memory ring and the
+/// on-disk file are bounded (the file rotates to diagnostics.log.old at <see cref="MaxLogFileBytes"/>).
 /// </summary>
 public static class DiagnosticLogger
 {
     public const int RingCapacity = 200;
     public const string LogFileName = "diagnostics.log";
+    public const long MaxLogFileBytes = 256 * 1024;
+    private const string LogFileOldName = "diagnostics.log.old";
 
     private static readonly ConcurrentQueue<DiagnosticEntry> Ring = new();
 
     private static readonly object LogFileLock = new();
-    private static string? _logPath;
 
     /// <summary>Where the diagnostic file lives (defaults to the NITRO_TAC app-data folder).</summary>
     public static string LogPath(string? storeBaseDir = null) =>
-        _logPath ??= Path.Combine(
+        Path.Combine(
             storeBaseDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NITRO_TAC"),
             LogFileName);
 
@@ -39,9 +40,17 @@ public static class DiagnosticLogger
         try
         {
             var path = LogPath(storeBaseDir);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
             lock (LogFileLock)
             {
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length >= MaxLogFileBytes)
+                {
+                    var oldPath = Path.Combine(dir, LogFileOldName);
+                    try { File.Move(path, oldPath, overwrite: true); }
+                    catch { try { File.Delete(path); } catch { } }
+                }
                 File.AppendAllText(path, $"{entry.Timestamp:u}  [{area}]  {message}" + Environment.NewLine);
             }
         }

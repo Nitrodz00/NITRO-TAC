@@ -139,11 +139,8 @@ public sealed class PubgInGameGraphicsService
             return false;
         }
 
-        // TAC/GLABox builds may expose the bridge on a non-5555 loopback port: discover the live serial
-        // once; when nothing is online yet keep the verified default so behavior never regresses.
-        if (GameLoopAdbService.FindActiveSerial(_adb) is string active)
-            _serial = active;
-
+        // Try the current/default serial first (fast path); if it is not online, resolve a GameLoop-owned
+        // loopback serial dynamically for TAC/GLABox builds whose bridge port is not 5555.
         Adb($"connect {_serial}", 4000);
         var state = Adb($"-s {_serial} get-state", 4000);
         if (state.StdOut.Contains("device", StringComparison.OrdinalIgnoreCase))
@@ -151,6 +148,20 @@ public sealed class PubgInGameGraphicsService
             note = "ADB online.";
             return true;
         }
+
+        if (GameLoopAdbService.FindActiveSerial(_adb) is string active &&
+            !string.Equals(active, _serial, StringComparison.OrdinalIgnoreCase))
+        {
+            _serial = active;
+            Adb($"connect {_serial}", 4000);
+            state = Adb($"-s {_serial} get-state", 4000);
+            if (state.StdOut.Contains("device", StringComparison.OrdinalIgnoreCase))
+            {
+                note = "ADB online.";
+                return true;
+            }
+        }
+
         note = "GameLoop ADB bridge is not online. Start GameLoop (the emulator) and enable ADB, then retry.";
         return false;
     }
@@ -276,7 +287,7 @@ public sealed class PubgInGameGraphicsService
                     mismatchReads++;
                     last = $"Active.sav after relaunch reads {post} (requested {requested})";
                     if (mismatchReads >= 2)
-                        return (false, last + " â€” PUBG may have re-normalized unsupported tiers.", post);
+                        return (false, last + " — PUBG may have re-normalized unsupported tiers.", post);
                     Pause(4000, ct);
                 }
                 finally
@@ -366,7 +377,7 @@ public sealed class PubgInGameGraphicsService
 
         var runAs = Adb($"-s {_serial} shell run-as {Package} ls /data/data/{Package}");
         var debuggable = runAs.Succeeded;
-        var summary = $"ADB online Â· PUBG {ver ?? "?"} Â· save {(readAccess ? "readable" : "not readable")} Â· folder {(writeAccess ? "writable" : "not writable")} Â· root {(rootAvailable ? "yes" : "no")} Â· run-as {(debuggable ? "yes" : "blocked")}";
+        var summary = $"ADB online · PUBG {ver ?? "?"} · save {(readAccess ? "readable" : "not readable")} · folder {(writeAccess ? "writable" : "not writable")} · root {(rootAvailable ? "yes" : "no")} · run-as {(debuggable ? "yes" : "blocked")}";
         return new PubgAdbProbe(true, _adb, true, _serial, ver, savePath, true, readAccess, writeAccess, rootAvailable, summary);
     }
 
@@ -539,7 +550,7 @@ public sealed class PubgInGameGraphicsService
                 var identical = readbackBytes.AsSpan().SequenceEqual(expectedBytes);
                 if (!identical || !PubgSaveCodec.TryRead(readbackBytes, out var afterRead, out error))
                 {
-                    Step("Read-back mismatch â€” restoring backup.");
+                    Step("Read-back mismatch — restoring backup.");
                     var restored = !changed || RestoreBackupFile(backupPath, savePath);
                     Step(restored ? "Backup restored and verified." : "Backup restore did not verify.");
                     return Fail(restored
@@ -605,7 +616,7 @@ public sealed class PubgInGameGraphicsService
                     BackupPath = backupPath,
                     Summary = (changed ? $"Wrote {RequestedLabel()} into Active.sav; read-back verified. " : $"Active.sav already matched {RequestedLabel()}; read-back verified. ") +
                               (verifiedAfterLaunch
-                                  ? "The save still held the values after PUBG launched â€” confirm visually in PUBG > Settings > Graphics."
+                                  ? "The save still held the values after PUBG launched — confirm visually in PUBG > Settings > Graphics."
                                   : "In-game menu confirmation is still required (HDR/FPS rendering cannot be verified over ADB)."),
                     Steps = steps
                 };

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using NitroTac.Core.Models;
 using NitroTac.Core.Services;
+using NitroTac.Core.Util;
 
 int passed = 0;
 int failed = 0;
@@ -244,7 +245,8 @@ try
     Check("DisplayConfigService preview diff & backup/restore (safe mode)", () =>
     {
         var store = new JsonStore(Path.Combine(tempRoot, "display"));
-        var svc = new DisplayConfigService(store);
+        // Keep this safe-mode test away from the machine's real Configs.db.
+        var svc = new DisplayConfigService(store, new GameLoopConfigsDbService(Path.Combine(tempRoot, "display-no-configs.db")));
         var noInstall = new GameLoopInstallInfo { Detected = false };
 
         var initial = svc.LoadProfile();
@@ -644,6 +646,8 @@ try
         {
             conn.Open();
             using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);";
+            cmd.ExecuteNonQuery();
             cmd.CommandText = "CREATE TABLE key_map_configs_cache_official (key TEXT PRIMARY KEY, value0 TEXT, value1 TEXT);";
             cmd.ExecuteNonQuery();
             cmd.CommandText = "CREATE TABLE key_map_screenshot (pkg_name TEXT, mode_id TEXT, solution_id TEXT, pic BLOB);";
@@ -2743,6 +2747,193 @@ END;";
         Assert(MusicSettings.StepVolume(0.05, -1) == 0.0, "Volume down must clamp at 0");
         Assert(MusicSettings.StepVolume(0.95, 1) == 1.0, "Volume up must clamp at 1");
         Assert(MusicSettings.Percent(0.45) == 45 && MusicSettings.Percent(2.0) == 100, "Volume percent conversion mismatch");
+    });
+
+    Check("BoundedDoubleHistory keeps newest values in order and is thread-safe", () =>
+    {
+        var h = new BoundedDoubleHistory(3);
+        h.Add(1); h.Add(2); h.Add(3);
+        Assert(h.Count == 3 && h[0] == 1 && h[2] == 3, "Initial ring contents wrong");
+        h.Add(4);
+        Assert(h.Count == 3 && h.ToArray().SequenceEqual(new double[] { 2, 3, 4 }), "Ring must overwrite the oldest sample");
+        System.Collections.IEnumerable nonGeneric = h;
+        int count = 0;
+        foreach (var _ in nonGeneric) count++;
+        Assert(count == 3, "Non-generic IEnumerable must enumerate the current ring");
+        h.Clear();
+        Assert(h.Count == 0 && h.ToArray().Length == 0, "Clear must empty the ring");
+
+        var parallel = new BoundedDoubleHistory(60);
+        Parallel.For(0, 500, i => parallel.Add(i));
+        Assert(parallel.Count == 60 && parallel.ToArray().Length == 60, "Concurrent adds must stay bounded");
+    });
+
+    Check("GameLoopConfigsDbService pre-flight schema gate accepts real layout and rejects unknown ones", () =>
+    {
+        var missingCore = Path.Combine(tempRoot, "schema-missing-core.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={missingCore}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);";
+            cmd.ExecuteNonQuery();
+        }
+        var r1 = new GameLoopConfigsDbService(missingCore).PreflightSchemaCheck();
+        Assert(!r1.Ok && r1.Error.Contains("configs", StringComparison.OrdinalIgnoreCase), "Missing configs table must be refused");
+
+        var noValue = Path.Combine(tempRoot, "schema-no-value.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={noValue}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT);";
+            cmd.ExecuteNonQuery();
+        }
+        var r2 = new GameLoopConfigsDbService(noValue).PreflightSchemaCheck();
+        Assert(!r2.Ok && r2.Error.Contains("value", StringComparison.OrdinalIgnoreCase), "configs without value column must be refused");
+
+        var configsOnly = Path.Combine(tempRoot, "schema-configs-only.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={configsOnly}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);";
+            cmd.ExecuteNonQuery();
+        }
+        var okCore = new GameLoopConfigsDbService(configsOnly).PreflightSchemaCheck();
+        Assert(okCore.Ok && okCore.TableCount >= 1, "Valid core schema must pass: " + okCore.Error);
+        var missingKeymap = new GameLoopConfigsDbService(configsOnly).PreflightSchemaCheck(requireKeymapTables: true);
+        Assert(!missingKeymap.Ok && missingKeymap.Error.Contains("key_map", StringComparison.OrdinalIgnoreCase), "Keymap pre-flight must require key_map tables");
+
+        var fullDb = CreateKeymapTestDb(Path.Combine(tempRoot, "schema-full.db"));
+        var full = new GameLoopConfigsDbService(fullDb).PreflightSchemaCheck(requireKeymapTables: true);
+        Assert(full.Ok, "Full GameLoop layout must pass keymap pre-flight: " + full.Error);
+    });
+
+    Check("GameLoopConfigsDbService rotates safety backups, prunes to newest three and keeps unrelated files", () =>
+    {
+        var dir = Path.Combine(tempRoot, "rotating-backups");
+        Directory.CreateDirectory(dir);
+        var db = Path.Combine(dir, "Configs.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO configs (key, value, encrypt, json_data) VALUES ('androws.com.tencent.ig.local_user_config', '{}', 0, '');";
+            cmd.ExecuteNonQuery();
+        }
+        var svc = new GameLoopConfigsDbService(db);
+        var disp = new DisplayProfile { Width = 1920, Height = 1080, MatchFps = 60, Quality = GraphicsQuality.HD };
+        Assert(svc.ApplyDisplaySettings(disp, out var note), "Display apply failed: " + note);
+        Assert(File.Exists(db + ".nitrotac.bak"), "Legacy safety backup must exist");
+        Assert(Directory.GetFiles(dir, ".nitrotac.*.bak").Length >= 1, "Timestamped rotating backup must be created");
+
+        foreach (var stamp in new[] { "000001", "000002", "000003", "000004", "000005" })
+            File.WriteAllText(Path.Combine(dir, $".nitrotac.29990101_{stamp}.bak"), "snapshot-" + stamp);
+        var unrelated = Path.Combine(dir, "unrelated.bak");
+        File.WriteAllText(unrelated, "keep-me");
+
+        GameLoopConfigsDbService.PruneRotatingBackups(db);
+        var remaining = Directory.GetFiles(dir, ".nitrotac.*.bak")
+            .Select(Path.GetFileName)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Assert(remaining.Length == GameLoopConfigsDbService.RotatingBackupPoolSize, "Rotating pool must be capped at three");
+        Assert(remaining.SequenceEqual(new[]
+        {
+            ".nitrotac.29990101_000003.bak",
+            ".nitrotac.29990101_000004.bak",
+            ".nitrotac.29990101_000005.bak"
+        }), "Newest timestamped backups must survive: " + string.Join(",", remaining));
+        Assert(File.Exists(unrelated) && File.Exists(db + ".nitrotac.bak"), "Unrelated .bak and legacy backup must not be pruned");
+    });
+
+    Check("GameLoopWriteGuard detects exclusive Configs.db and WAL locks", () =>
+    {
+        var dir = Path.Combine(tempRoot, "write-guard");
+        Directory.CreateDirectory(dir);
+        var db = Path.Combine(dir, "Configs.db");
+        File.WriteAllBytes(db, new byte[] { 1, 2, 3 });
+        Assert(!GameLoopWriteGuard.DbFilesLocked(db), "Unlocked database must not be reported locked");
+        using (var hold = new FileStream(db, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert(GameLoopWriteGuard.DbFilesLocked(db), "Exclusively locked database must be detected");
+        Assert(!GameLoopWriteGuard.DbFilesLocked(db), "Database must be reported clean after the lock is released");
+
+        var wal = db + "-wal";
+        File.WriteAllBytes(wal, new byte[] { 4 });
+        using (var hold = new FileStream(wal, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert(GameLoopWriteGuard.DbFilesLocked(db), "Exclusively locked WAL must be detected");
+    });
+
+    Check("DiagnosticLogger keeps a bounded ring and writes to the requested directory", () =>
+    {
+        DiagnosticLogger.Clear();
+        try
+        {
+            var logDir = Path.Combine(tempRoot, "diagnostic-log");
+            var total = DiagnosticLogger.RingCapacity + 25;
+            for (int i = 0; i < total; i++)
+                DiagnosticLogger.Log("TestArea", $"event-{i}", logDir);
+            var recent = DiagnosticLogger.Recent(500);
+            Assert(recent.Count == DiagnosticLogger.RingCapacity, "Diagnostic ring must stay bounded");
+            Assert(recent[0].Message == $"event-{total - 1}", "Recent() must return newest events first");
+            var logPath = DiagnosticLogger.LogPath(logDir);
+            Assert(File.Exists(logPath) && new FileInfo(logPath).Length > 0, "Diagnostics log file missing");
+            var report = DiagnosticLogger.FormatForReport(10);
+            Assert(report.Contains("TestArea", StringComparison.Ordinal) && report.Contains("event-", StringComparison.Ordinal), "Report missing diagnostic events");
+            Assert(DiagnosticLogger.LogPath(Path.Combine(tempRoot, "other-dir")) != logPath, "LogPath must honor the provided directory");
+        }
+        finally
+        {
+            DiagnosticLogger.Clear();
+        }
+    });
+
+    Check("GameLoopDetector flags TAC/GLABox folders and tolerates unversioned stubs", () =>
+    {
+        var tacDir = Path.Combine(tempRoot, "FakeTac", "Application", "7.0.19.11");
+        Directory.CreateDirectory(tacDir);
+        File.WriteAllText(Path.Combine(tacDir, "GameLoopEmulator.exe"), "stub");
+        File.WriteAllText(Path.Combine(tacDir, "GLABoxHeadless.exe"), "stub");
+        var tac = new GameLoopDetector().Detect(tacDir);
+        Assert(tac.Detected && tac.IsTacGlaBoxFamily, "Folder with GLABoxHeadless.exe must be flagged as TAC family");
+        Assert(tac.Version == null, "Unversioned stub must report a null version without throwing");
+
+        var plainDir = Path.Combine(tempRoot, "FakePlain");
+        Directory.CreateDirectory(plainDir);
+        File.WriteAllText(Path.Combine(plainDir, "GameLoopEmulator.exe"), "stub");
+        var plain = new GameLoopDetector().Detect(plainDir);
+        Assert(plain.Detected && !plain.IsTacGlaBoxFamily, "Plain GameLoop folder must not be flagged as TAC family");
+    });
+
+    Check("GameLoopKeymapImportService refuses unknown schema before creating a backup or writing", () =>
+    {
+        var db = Path.Combine(tempRoot, "import-unknown-schema.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE configs (id INTEGER PRIMARY KEY, key TEXT, value TEXT, encrypt INTEGER, json_data TEXT);";
+            cmd.ExecuteNonQuery();
+        }
+        var file = Path.Combine(tempRoot, "unknown-schema-ready.xml");
+        File.WriteAllText(file,
+            "<KeyMapFileData><Screenshot><RawData>AQIDBA==</RawData></Screenshot>" +
+            "<KeyMapSolution SolutionID=\"909090\" SolutionName=\"Blocked Layout\"><Key/></KeyMapSolution></KeyMapFileData>");
+        var res = GameLoopKeymapImportService.ImportReadyKeymap(file, db);
+        Assert(!res.Success && res.Message.Contains("key_map", StringComparison.OrdinalIgnoreCase), "Unknown keymap schema must be refused: " + res.Message);
+        Assert(!File.Exists(db + ".nitrotac.bak"), "Refused import must not create a backup or modify the database");
+    });
+
+    Check("GameLoopAdbService discovery always includes verified/legacy ports without duplicates", () =>
+    {
+        var ports = GameLoopAdbService.DiscoverLoopbackPorts(null);
+        Assert(ports.Length <= 64, "Port discovery must stay bounded");
+        Assert(ports.Distinct().Count() == ports.Length, "Discovered ports must be unique");
+        foreach (var expected in new[] { 5555, 21503, 21505, 21507 })
+            Assert(ports.Contains(expected), $"Verified/legacy port {expected} must remain in the candidate set");
     });
 }
 finally

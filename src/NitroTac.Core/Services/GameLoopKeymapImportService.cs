@@ -96,9 +96,9 @@ public static class GameLoopKeymapImportService
     /// merges (never deletes) the solutions map.
     /// </summary>
     public static KeymapImportResult ImportReadyKeymap() =>
-        ImportReadyKeymap(FindReadyKeymapFile(), null);
+        ImportReadyKeymap(FindReadyKeymapFile(), null, enforceWriteGate: true);
 
-    public static KeymapImportResult ImportReadyKeymap(string? keymapFile, string? dbPathOverride = null)
+    public static KeymapImportResult ImportReadyKeymap(string? keymapFile, string? dbPathOverride = null, bool enforceWriteGate = false)
     {
         var file = keymapFile;
         if (file == null || !File.Exists(file))
@@ -122,6 +122,16 @@ public static class GameLoopKeymapImportService
                 "GameLoop Configs.db not found — install/open GameLoop once first.", solutionId, solutionName, 0);
         }
 
+        if (enforceWriteGate)
+        {
+            var gate = GameLoopWriteGuard.EnsureReadyForDbWrite(dbPath, closeIfRunning: true);
+            if (!gate.Ready)
+            {
+                DiagnosticLogger.Log("KeymapImport", "Write gate blocked: " + gate.Note);
+                return new KeymapImportResult(false, gate.Note, solutionId, solutionName, 0);
+            }
+        }
+
         // MEDIUM-02 schema gate: refuse keymap writes into an unknown/foreign Configs.db generation.
         var schema = new GameLoopConfigsDbService(dbPath).PreflightSchemaCheck(requireKeymapTables: true);
         if (!schema.Ok)
@@ -132,11 +142,8 @@ public static class GameLoopKeymapImportService
 
         try
         {
-            var bak = dbPath + ".nitrotac.bak";
-            if (!File.Exists(bak))
-                File.Copy(dbPath, bak, overwrite: false);
-
             using var conn = OpenReadWrite(dbPath);
+            new GameLoopConfigsDbService(dbPath).SnapshotSafetyBackup();
             using var tx = conn.BeginTransaction();
 
             // 1. Store the full solution (all button positions) — upsert

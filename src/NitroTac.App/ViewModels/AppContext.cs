@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using NitroTac.App.Services;
 using NitroTac.Core.Models;
 using NitroTac.Core.Services;
+using NitroTac.Core.Util;
 
 namespace NitroTac.App.ViewModels;
 
@@ -25,8 +26,8 @@ public sealed class AppContextState : IDisposable
     public AppSettings Settings { get; set; }
     public GameLoopInstallInfo InstallInfo { get; private set; }
 
-    public List<double> CpuHistory { get; } = [];
-    public List<double> RamHistory { get; } = [];
+    public BoundedDoubleHistory CpuHistory { get; } = new(60);
+    public BoundedDoubleHistory RamHistory { get; } = new(60);
     public TelemetrySample? LatestSample { get; private set; }
     private Views.HudOverlayWindow? _hudOverlay;
 
@@ -462,7 +463,7 @@ public sealed class AppContextState : IDisposable
 
             Step("Writing emulator settings to Windows registry and Configs.db...",
                 "كتابة إعدادات المحاكي إلى الريجستري وConfigs.db...");
-            displayRes = await Task.Run(() => DisplayConfig.Apply(profile, InstallInfo, Settings.AutoBackupBeforeApply, applyAspect: false, enableAdb: true, canvasAspect: resolvedWindow.Profile.Aspect));
+            displayRes = await Task.Run(() => DisplayConfig.Apply(profile, InstallInfo, Settings.AutoBackupBeforeApply, applyAspect: false, enableAdb: true, canvasAspect: resolvedWindow.Profile.Aspect, enforceWriteGate: true));
             Step(displayRes.Success ? "Emulator settings written and verified." : "Emulator settings reported a problem (see result below).",
                 displayRes.Success ? "تمت كتابة إعدادات المحاكي والتحقق منها." : "أبلغت إعدادات المحاكي عن مشكلة (انظر النتيجة أدناه).");
             if (!displayRes.Success) warnings.Add(displayRes.Message);
@@ -504,7 +505,7 @@ public sealed class AppContextState : IDisposable
                     $"تطبيق مخطط Window: {resolvedWindow.Profile.Name} ({resolvedWindow.Profile.Dimensions}, {resolvedWindow.Profile.AspectLabel})...");
                 var layout = InputService.LoadProfileKeymap(resolvedWindow.Profile);
                 InputService.SaveProfileKeymap(resolvedWindow.Profile, layout);
-                var keymapRes = await Task.Run(() => profileSvc.Apply(resolvedWindow.Profile, layout));
+                var keymapRes = await Task.Run(() => profileSvc.Apply(resolvedWindow.Profile, layout, enforceWriteGate: true));
                 keymapMessage = keymapRes.Message;
                 if (keymapRes.Success)
                 {
@@ -894,8 +895,6 @@ public sealed class AppContextState : IDisposable
                     LatestSample = sample;
                     CpuHistory.Add(sample.CpuPercent);
                     RamHistory.Add(sample.RamUsedPercent);
-                    if (CpuHistory.Count > 60) CpuHistory.RemoveAt(0);
-                    if (RamHistory.Count > 60) RamHistory.RemoveAt(0);
                     TelemetryUpdated?.Invoke(sample);
                 });
             }

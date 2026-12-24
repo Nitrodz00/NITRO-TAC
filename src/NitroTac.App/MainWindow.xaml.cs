@@ -360,7 +360,10 @@ public partial class MainWindow : Window
         try
         {
             var text = await Task.Run(() =>
-                PcCheckService.FormatReportText(App.State.PcCheck.RunFullScan(App.State.InstallInfo)));
+                PcCheckService.FormatReportText(App.State.PcCheck.RunFullScan(App.State.InstallInfo)) +
+                Environment.NewLine + Environment.NewLine +
+                "=== NITRO TAC diagnostic events (this session) ===" + Environment.NewLine +
+                DiagnosticLogger.FormatForReport());
             var logPath = App.State.Store.GetPath($"diagnostic_{DateTime.Now:yyyyMMdd_HHmmss}.log");
             await File.WriteAllTextAsync(logPath, text);
             var saved = L.IsRtl ? $"تم حفظ سجل التشخيص: {logPath}" : $"Diagnostic log saved: {logPath}";

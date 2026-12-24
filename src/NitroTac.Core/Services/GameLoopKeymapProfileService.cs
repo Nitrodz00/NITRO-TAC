@@ -548,7 +548,7 @@ public sealed class GameLoopKeymapProfileService
         }
     }
 
-    public KeymapProfileApplyResult Apply(PerspectiveAspectProfile profile, KeymapLayout? customLayout = null)
+    public KeymapProfileApplyResult Apply(PerspectiveAspectProfile profile, KeymapLayout? customLayout = null, bool enforceWriteGate = false)
     {
         GameLoopKeymapImportService.ParsedKeymap template;
         try
@@ -574,6 +574,16 @@ public sealed class GameLoopKeymapProfileService
         {
             return new KeymapProfileApplyResult(false, false, false, solutionId, solutionName,
                 "GameLoop Configs.db not found — profile saved locally only.", pinCount);
+        }
+
+        if (enforceWriteGate)
+        {
+            var gate = GameLoopWriteGuard.EnsureReadyForDbWrite(_dbPath, closeIfRunning: true);
+            if (!gate.Ready)
+            {
+                DiagnosticLogger.Log("KeymapProfile", "Write gate blocked: " + gate.Note);
+                return new KeymapProfileApplyResult(false, false, false, solutionId, solutionName, gate.Note, pinCount);
+            }
         }
 
         // MEDIUM-02 schema gate: refuse keymap-profile writes into an unknown/foreign Configs.db generation.
@@ -708,6 +718,13 @@ public sealed class GameLoopKeymapProfileService
             return new KeymapProfileRestoreResult(false, "No original keymap backup found.");
         if (!File.Exists(_dbPath))
             return new KeymapProfileRestoreResult(false, "GameLoop Configs.db not found.");
+
+        var schema = new GameLoopConfigsDbService(_dbPath).PreflightSchemaCheck(requireKeymapTables: true);
+        if (!schema.Ok)
+        {
+            DiagnosticLogger.Log("KeymapProfile", "Restore schema gate blocked: " + schema.Error);
+            return new KeymapProfileRestoreResult(false, schema.Error);
+        }
 
         try
         {

@@ -79,38 +79,40 @@ public static class GameLoopWriteGuard
     /// </summary>
     public static GameLoopGateResult EnsureReadyForDbWrite(string dbPath, bool closeIfRunning = true, int timeoutMs = 20000)
     {
-        var running = CountRunningProcesses();
-        if (running == 0 && !closeIfRunning)
-            return WithDbLockCheck(dbPath, GameLoopGateResult.ReadyNote("No GameLoop processes running."));
+        var initialNames = RunningProcessNames();
+        var service = ServiceIsRunning();
+        if (initialNames.Count == 0 && !service)
+            return WithDbLockCheck(dbPath, GameLoopGateResult.ReadyNote("GameLoop is not running."));
 
-        if (running == 0)
+        if (!closeIfRunning)
         {
-            var serviceRunning = ServiceIsRunning();
-            if (!serviceRunning)
-                return WithDbLockCheck(dbPath, GameLoopGateResult.ReadyNote("GameLoop service idle."));
-            // Service may still own handles even without user-session processes.
-            running = 1;
+            var blockedNote = service && initialNames.Count == 0
+                ? "GameLoopService is still running. Configs.db writes were NOT performed — stop the service and retry."
+                : $"GameLoop is still running: {string.Join(", ", initialNames)}. Configs.db writes were NOT performed — close GameLoop completely and retry.";
+            return GameLoopGateResult.Blocked(blockedNote, initialNames.Count, initialNames, service, DbFilesLocked(dbPath));
         }
 
-        GameLoopCloseResult closeResult;
-        if (closeIfRunning)
+        SystemIntegrationService.GameLoopCloseResult closeResult;
+        try
         {
             closeResult = SystemIntegrationService.CloseGameLoopAll();
         }
-        else
+        catch (Exception ex)
         {
-            closeResult = SystemIntegrationService.GameLoopCloseResult.FromRemainder(RunningProcessNames(), ServiceIsRunning(),
-                "GameLoop is running and the caller did not request closing it.");
+            return GameLoopGateResult.Blocked(
+                $"GameLoop could not be closed: {ex.Message}. Configs.db writes were NOT performed.",
+                initialNames.Count, initialNames, service, DbFilesLocked(dbPath));
         }
 
         var deadline = Environment.TickCount64 + Math.Max(1000, timeoutMs);
         var lastNames = closeResult.RemainingProcesses;
-        var service = closeResult.ServiceRunning;
-        while (Environment.TickCount64 < deadline)
+        service = closeResult.ServiceRunning;
+        while (true)
         {
             lastNames = RunningProcessNames();
             service = ServiceIsRunning();
             if (lastNames.Count == 0 && !service) break;
+            if (Environment.TickCount64 >= deadline) break;
             Thread.Sleep(PollIntervalMs);
         }
 
@@ -123,10 +125,11 @@ public static class GameLoopWriteGuard
         }
 
         var locked = WithDbLockCheck(dbPath, GameLoopGateResult.ReadyNote("GameLoop fully closed (processes + service)."));
+        if (!locked.Ready) return locked;
         // Give the OS a moment to drop handle references held by terminating subsystems before the SQLite
         // write phase starts; a leftover writer is exactly the race this gate exists to eliminate.
         Thread.Sleep(600);
-        return WithDbLockCheck(dbPath, locked.Note);
+        return WithDbLockCheck(dbPath, GameLoopGateResult.ReadyNote(locked.Note));
     }
 
     private static GameLoopGateResult WithDbLockCheck(string dbPath, GameLoopGateResult ready)

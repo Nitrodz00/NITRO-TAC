@@ -20,8 +20,13 @@ public sealed class DisplayConfigService
     private const string GpuPrefsSubKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
 
     private readonly JsonStore _store;
+    private readonly GameLoopConfigsDbService _dbService;
 
-    public DisplayConfigService(JsonStore store) => _store = store;
+    public DisplayConfigService(JsonStore store, GameLoopConfigsDbService? dbService = null)
+    {
+        _store = store;
+        _dbService = dbService ?? new GameLoopConfigsDbService();
+    }
 
     public DisplayProfile LoadProfile()
     {
@@ -94,7 +99,7 @@ public sealed class DisplayConfigService
         return diffs;
     }
 
-    public DisplayApplyResult Apply(DisplayProfile profile, GameLoopInstallInfo install, bool createBackup = true, bool applyAspect = false, bool enableAdb = false, double? canvasAspect = null)
+    public DisplayApplyResult Apply(DisplayProfile profile, GameLoopInstallInfo install, bool createBackup = true, bool applyAspect = false, bool enableAdb = false, double? canvasAspect = null, bool enforceWriteGate = false)
     {
         profile.Normalize();
         var previous = LoadProfile();
@@ -165,10 +170,10 @@ public sealed class DisplayConfigService
 
         // 2. Sync real GameLoop 7.x Configs.db (clarity gear + explicit aspect-aware target size, FPS; aspect stays with the Perspective profile)
         var dbApplied = true;
-        var dbSvc = new GameLoopConfigsDbService();
+        var dbSvc = _dbService;
         if (dbSvc.Exists)
         {
-            dbApplied = dbSvc.ApplyDisplaySettings(profile, out var dbNote, applyAspect, canvasAspect);
+            dbApplied = dbSvc.ApplyDisplaySettings(profile, out var dbNote, applyAspect, canvasAspect, enforceWriteGate);
             notes.Add(dbNote);
         }
 

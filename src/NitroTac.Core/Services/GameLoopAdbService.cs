@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -18,11 +19,13 @@ public sealed record AdbStatus(bool Found, bool Enabled, string? AdbPath, bool G
 public static class GameLoopAdbService
 {
     // 5555 is the verified GameLoop 7.0.209 bridge port; legacy ports follow as fallbacks.
-    // TAC / GLABox builds (7.0.19.x) may pick other loopback ports, so the probe also scans the
-    // live loopback listening set as the first-priority candidate source.
+    // TAC / GLABox builds (7.0.19.x) may pick other loopback ports, so the probe also inspects
+    // loopback listeners whose owning process belongs to GameLoop (matched by PID).
     private static readonly int[] CandidatePorts = [5555, 21503, 21505, 21507];
     private static readonly Regex LoopbackDeviceRegex =
-        new(@"^\s*127\.0\.0\.1:(\d+)\s+device\b", RegexOptions.Multiline | RegexOptions.Compiled);
+        new(@"^\s*127\.0\.0\.1:(\d+)\s+(device|offline|unauthorized)\b", RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly Regex LoopbackListenPidRegex =
+        new(@"^\s*TCP\s+127\.0\.0\.1:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$", RegexOptions.Multiline | RegexOptions.Compiled);
 
     public static (bool Enabled, string Note) EnsureAdbEnabled()
     {
@@ -92,28 +95,40 @@ public static class GameLoopAdbService
 
     /// <summary>
     /// Discovers which loopback ADB bridge port(s) GameLoop actually owns on this machine:
-    /// the listening local-sockets snapshot (fast, no subprocess) plus "adb devices" output from
-    /// the bundled adb.exe, merged with the verified/legacy port list. Ordering: live-evidence
-    /// ports first, then known candidates; every value stays a local loopback port.
+    /// loopback listeners whose owning PID is a GameLoop process (matched via netstat -o, never
+    /// unrelated local services), plus "adb devices" loopback entries restricted to those owned
+    /// ports or the verified/legacy candidate list. Ordering: live GameLoop-owned ports first,
+    /// then known candidates; every value stays a local loopback port.
     /// </summary>
     public static int[] DiscoverLoopbackPorts(string? adbExe = null)
     {
-        var ports = new List<int>(CandidatePorts);
+        var ownedPorts = new List<int>();
         try
         {
-            var netstat = ProcessRunner.Run("netstat.exe", @"-a -n -p TCP", 8000);
-            foreach (var line in netstat.StdOut.Split('\n'))
+            var netstat = ProcessRunner.Run("netstat.exe", "-a -n -o -p TCP", 8000);
+            var pidCache = new Dictionary<int, bool>();
+            foreach (Match m in LoopbackListenPidRegex.Matches(netstat.StdOut))
             {
-                if (!line.Contains("LISTENING", StringComparison.OrdinalIgnoreCase)) continue;
-                var m = LocalListenRegex.Match(line);
-                if (m.Success && int.TryParse(m.Groups[1].Value, out var port))
-                    ports.Add(port);
+                if (!int.TryParse(m.Groups[1].Value, out var port) ||
+                    !int.TryParse(m.Groups[2].Value, out var pid))
+                    continue;
+                if (!pidCache.TryGetValue(pid, out var isGameLoop))
+                {
+                    isGameLoop = IsGameLoopOwnedPid(pid);
+                    pidCache[pid] = isGameLoop;
+                }
+                if (isGameLoop) ownedPorts.Add(port);
             }
         }
         catch
         {
             // netstat unavailable — fall back to the known candidate list only.
         }
+
+        var allowed = new HashSet<int>(CandidatePorts);
+        foreach (var port in ownedPorts) allowed.Add(port);
+
+        var adbPorts = new List<int>();
         if (!string.IsNullOrWhiteSpace(adbExe) && File.Exists(adbExe))
         {
             try
@@ -121,53 +136,88 @@ public static class GameLoopAdbService
                 var devices = ProcessRunner.Run(adbExe!, "devices -l", 6000);
                 foreach (Match m in LoopbackDeviceRegex.Matches(devices.StdOut))
                 {
-                    if (int.TryParse(m.Groups[1].Value, out var port))
-                        ports.Add(port);
+                    if (m.Groups[2].Value.Equals("device", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(m.Groups[1].Value, out var port) &&
+                        allowed.Contains(port))
+                        adbPorts.Add(port);
                 }
             }
             catch
             {
-                // adb not yet initialized — the port list from netstat/knowns still applies.
+                // adb not yet initialized — the owned/candidate list still applies.
             }
         }
-        var ordered = ports
-            .Where(p => p > 0 && p <= 65535)
-            .Distinct()
-            .OrderBy(p => CandidatePorts.Contains(p) ? 0 : 1)
-            .ThenBy(p => p)
-            .Take(64)
-            .ToArray();
-        return ordered.Length > 0 ? ordered : CandidatePorts;
+
+        var ordered = new List<int>();
+        foreach (var port in ownedPorts.Where(p => p > 0 && p <= 65535).Distinct().OrderBy(p => p))
+            ordered.Add(port);
+        foreach (var port in CandidatePorts)
+            if (!ordered.Contains(port)) ordered.Add(port);
+        foreach (var port in adbPorts.Where(p => p > 0 && p <= 65535).Distinct().OrderBy(p => p))
+            if (!ordered.Contains(port)) ordered.Add(port);
+        return ordered.Take(64).ToArray();
     }
 
-    private static readonly Regex LocalListenRegex = new(@"^\s+TCP\s+127\.0\.0\.1:(\d+)\s+0\.0\.0\.0:0\s+LISTENING", RegexOptions.Compiled);
+    private static bool IsGameLoopOwnedPid(int pid)
+    {
+        if (pid <= 4) return false;
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            if (proc.HasExited) return false;
+            // GameLoop bundles adb.exe, but its server port is not the emulator bridge port.
+            if (proc.ProcessName.Equals("adb", StringComparison.OrdinalIgnoreCase)) return false;
+            return GameLoopDetector.IsGameLoopProcessOrUnderPath(proc);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSerialOnline(string devicesStdOut, int port)
+    {
+        var pattern = $@"^\s*127\.0\.0\.1:{port}\s+device\b";
+        return Regex.IsMatch(devicesStdOut, pattern, RegexOptions.Multiline);
+    }
 
     /// <summary>
-    /// Returns the serial of a connected loopback ADB device (e.g. "127.0.0.1:5555") when the bundled
-    /// adb.exe already reports one — including TAC/GLABox builds whose bridge port is not 5555.
-    /// Falls back to null so callers keep their historical serial assumption.
+    /// Returns the serial of an online loopback ADB device owned by GameLoop (e.g. "127.0.0.1:5555")
+    /// — including TAC/GLABox builds whose bridge port is not 5555. A device entry belonging to another
+    /// local emulator is ignored because only GameLoop-owned/known ports are considered. Returns null
+    /// when no such device is online so callers keep their historical serial assumption.
     /// </summary>
     public static string? FindActiveSerial(string? adbExe)
     {
         if (string.IsNullOrWhiteSpace(adbExe) || !File.Exists(adbExe)) return null;
         try
         {
-            var devices = ProcessRunner.Run(adbExe, "devices -l", 6000);
-            var match = LoopbackDeviceRegex.Match(devices.StdOut);
-            return match.Success
-                ? "127.0.0.1:" + (int.TryParse(match.Groups[1].Value, out var p) ? p : 5555)
-                : null;
+            var ports = DiscoverLoopbackPorts(adbExe);
+            var devices = ProcessRunner.Run(adbExe, "devices", 4000);
+            foreach (var port in ports)
+                if (IsSerialOnline(devices.StdOut, port))
+                    return "127.0.0.1:" + port;
+
+            foreach (var port in ports)
+            {
+                if (!IsPortOpen(port)) continue;
+                ProcessRunner.Run(adbExe, $"connect 127.0.0.1:{port}", 3500);
+                devices = ProcessRunner.Run(adbExe, "devices", 3500);
+                if (IsSerialOnline(devices.StdOut, port))
+                    return "127.0.0.1:" + port;
+            }
         }
         catch
         {
-            return null;
+            // adb failure — caller falls back to the historical serial.
         }
+        return null;
     }
 
     /// <summary>
-    /// Probes GameLoop's local ADB bridge. Tries dynamically discovered live ports first (TAC/GLABox
-    /// builds may use other loopback ports than the verified 5555), then the known candidates; runs
-    /// "adb connect" and looks for a connected loopback device entry. Every subprocess call is bounded.
+    /// Probes GameLoop's local ADB bridge. Tries GameLoop-owned live ports first (TAC/GLABox builds
+    /// may use other loopback ports than the verified 5555), then the known candidates; runs
+    /// "adb connect" and accepts only the exact loopback serial it just connected. Bounded.
     /// </summary>
     public static AdbStatus ProbeBridge(GameLoopInstallInfo install, int timeoutMs = 12000)
     {
@@ -176,8 +226,7 @@ public static class GameLoopAdbService
             return new AdbStatus(false, Enabled: false, null, false, -1, "adb.exe not found in GameLoop install.");
 
         var (enabled, _) = EnabledFromRegistry();
-        var livePorts = DiscoverLoopbackPorts(adbExe);
-        var orderedPorts = livePorts;
+        var orderedPorts = DiscoverLoopbackPorts(adbExe);
         var deadline = Environment.TickCount64 + Math.Max(1000, timeoutMs);
 
         try
@@ -190,11 +239,9 @@ public static class GameLoopAdbService
 
                     ProcessRunner.Run(adbExe, $"connect 127.0.0.1:{port}", 3500);
                     var devices = ProcessRunner.Run(adbExe, "devices", 3500);
-                    var match = LoopbackDeviceRegex.Match(devices.StdOut);
-                    if (match.Success)
+                    if (IsSerialOnline(devices.StdOut, port))
                     {
-                        var onlinePort = int.TryParse(match.Groups[1].Value, out var p) ? p : port;
-                        return new AdbStatus(true, enabled, adbExe, true, onlinePort,
+                        return new AdbStatus(true, enabled, adbExe, true, port,
                             "Guest online over ADB bridge (unrooted shell: /data/data is not accessible; shared Android data folder may be).");
                     }
                 }
@@ -242,12 +289,4 @@ public static class GameLoopAdbService
         }
     }
 
-    private static int LocalPortFor()
-    {
-        foreach (var port in CandidatePorts)
-        {
-            if (IsPortOpen(port))
-                return port;
-        }
-        return CandidatePorts[0];
-    }}
+}

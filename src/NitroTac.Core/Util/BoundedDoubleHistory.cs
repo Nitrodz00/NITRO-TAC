@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace NitroTac.Core.Util;
 
 /// <summary>
@@ -77,5 +79,5 @@ public sealed class BoundedDoubleHistory : IReadOnlyList<double>
             yield return v;
     }
 
-    IEnumerator IEnumerable.GetEnumerator() => IEnumerable<double>.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<double>)this).GetEnumerator();
 }
