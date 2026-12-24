@@ -30,6 +30,11 @@ if not exist "staging\installer\NitroTac\Assets\Keymaps\com.tencent.ig.keymap.xm
   pause
   exit /b 1
 )
+if not exist "staging\installer\NitroTac\Assets\Audio\pubg-theme.mp3" (
+  echo ERROR: Published bundled background music was not found.
+  pause
+  exit /b 1
+)
 
 set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"

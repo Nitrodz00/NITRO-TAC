@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Threading;
+using NitroTac.App.Services;
 using NitroTac.Core.Models;
 using NitroTac.Core.Services;
 
@@ -19,6 +20,7 @@ public sealed class AppContextState : IDisposable
     public SessionGuardService SessionGuard { get; }
     public StorageBackupService StorageService { get; }
     public PcCheckService PcCheck { get; }
+    public MusicPlayerService Music { get; }
 
     public AppSettings Settings { get; set; }
     public GameLoopInstallInfo InstallInfo { get; private set; }
@@ -74,6 +76,8 @@ public sealed class AppContextState : IDisposable
         PcCheck = new PcCheckService();
 
         Settings = Store.Load("settings.json", () => new AppSettings());
+        Settings.MusicVolume = MusicSettings.ClampVolume(Settings.MusicVolume);
+        Music = new MusicPlayerService(Settings.MusicPlaybackEnabled, Settings.MusicVolume);
         var queued = Store.Load(PendingPubgFile, () => new PendingPubgApply());
         PendingPubgApply = queued.IsValid() ? queued : null;
         if (!string.IsNullOrWhiteSpace(Settings.GameLoopInstallPathOverride) &&
@@ -887,6 +891,7 @@ public sealed class AppContextState : IDisposable
     {
         _timer.Stop();
         _hudOverlay?.Close();
+        Music.Dispose();
         SessionGuard.Dispose();
         Telemetry.Dispose();
     }

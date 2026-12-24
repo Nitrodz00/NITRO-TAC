@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using NitroTac.App.ViewModels;
 using NitroTac.App.Views;
@@ -44,6 +44,8 @@ public partial class App : Application
         }
 
         State = new AppContextState();
+        if (!startInTray)
+            State.Music.StartIfEnabled();
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -69,7 +71,7 @@ public partial class App : Application
         Task<UpdateCheckResult>? updateCheckTask = null;
         if (!startInTray && !skipUpdateCheck)
         {
-            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1, 0));
+            var currentVersion = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 0, 0));
             updateCheckTask = UpdateService.CheckForUpdateAsync(currentVersion);
         }
 

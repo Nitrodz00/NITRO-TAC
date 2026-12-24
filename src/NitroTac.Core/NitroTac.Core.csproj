@@ -1,10 +1,10 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>NitroTac.Core</RootNamespace>
-    <Version>3.0.1</Version>
+    <Version>3.1.0</Version>
     <Authors>NITRO TAC</Authors>
     <Description>Clean-room GameLoop performance optimization and telemetry core library. MIT License, zero subscriptions.</Description>
   </PropertyGroup>

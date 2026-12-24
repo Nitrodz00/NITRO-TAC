@@ -1,8 +1,8 @@
-﻿<Window x:Class="NitroTac.App.MainWindow"
+<Window x:Class="NitroTac.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="NITRO TAC 3.0 — GameLoop Optimization Center"
+        Title="NITRO TAC 3.1.0 — GameLoop Optimization Center"
         Icon="Assets/app-icon.png"
         Width="1280" Height="800" MinWidth="1020" MinHeight="660"
         WindowStartupLocation="CenterScreen"
@@ -143,6 +143,27 @@
                                     </StackPanel>
                                     <TextBlock x:Name="GameLoopSideLabel" Text="GameLoop: Preview" FontSize="10.5"
                                                Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource ElevatedCardStyle}" Padding="8,6" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="MusicSideLabel" Grid.Column="0" Text="Music" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="MusicSideStatus" Grid.Column="1" Text="▶ 45%" FontSize="10" Foreground="{StaticResource AccentBrightBrush}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <UniformGrid Columns="3" Margin="0,5,0,0">
+                                        <Button x:Name="MusicToggleBtn" Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="4,3" FontSize="10" Content="Stop" Margin="0,0,3,0" Click="OnMusicToggle"/>
+                                        <Button x:Name="MusicVolDownBtn" Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="4,3" FontSize="10" Content="−" ToolTip="Volume down" Margin="0,0,3,0" Click="OnMusicVolumeDown"/>
+                                        <Button x:Name="MusicVolUpBtn" Style="{StaticResource SecondaryButtonStyle}"
+                                                Padding="4,3" FontSize="10" Content="+" ToolTip="Volume up" Click="OnMusicVolumeUp"/>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
 

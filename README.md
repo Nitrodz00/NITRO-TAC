@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="104" alt="NITRO TAC app icon">
 </p>
 
-<h1 align="center">NITRO TAC 3.0.1</h1>
+<h1 align="center">NITRO TAC 3.1.0</h1>
 
 <p align="center">
   <strong>Open-source, clean-room, free &amp; subscription-free GameLoop performance optimizer<br>
@@ -14,8 +14,8 @@
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-0078D6?style=flat-square">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square">
   <img alt="UI: WPF" src="https://img.shields.io/badge/UI-WPF-00A86B?style=flat-square">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.0.1"><img alt="Version 3.0.1" src="https://img.shields.io/badge/version-3.0.1-00FF38?style=flat-square"></a>
-  <img alt="Tests: 86 passed, 0 failed" src="https://img.shields.io/badge/tests-86%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/tag/v3.1.0"><img alt="Version 3.1.0" src="https://img.shields.io/badge/version-3.1.0-00FF38?style=flat-square"></a>
+  <img alt="Tests: 87 passed, 0 failed" src="https://img.shields.io/badge/tests-87%20passed%20%C2%B7%200%20failed-1F883D?style=flat-square">
   <img alt="Free and subscription-free" src="https://img.shields.io/badge/pricing-subscription--free-FFC400?style=flat-square">
   <img alt="No ads and no telemetry" src="https://img.shields.io/badge/ads%20%26%20telemetry-none-143E35?style=flat-square">
 </p>
@@ -55,7 +55,7 @@
 
 ## Overview
 
-**NITRO TAC 3.0.1** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
+**NITRO TAC 3.1.0** is an open-source, clean-room, **free & subscription-free** GameLoop performance optimizer and hardware telemetry dashboard built with **C# / .NET 8 WPF**. It gives PUBG Mobile players on GameLoop one place to stage, review and verify emulator-side tuning without DLL injection, process hooking or kernel drivers. The only automatic network call is the startup GitHub Releases update check described below; network probes run only when you click them.
 
 The application is organized around **9 screens** and a single bottom-bar **Apply optimization** pipeline. It keeps **GameLoop emulator settings** and **PUBG in-game targets** strictly separate, verifies configuration writes with read-back checks, and states clearly what each layer can and cannot prove.
 
@@ -69,6 +69,7 @@ The application is organized around **9 screens** and a single bottom-bar **Appl
 - **First-run onboarding:** the **GUIDE QUICK START** window appears before the dashboard on first launch with a live **العربية / English** language switch, records completion in `settings.json`, and can be reopened from Health & Setup.
 - **Bilingual:** live English (LTR) / Arabic (RTL) interface, including the interactive Quick Start Guide and the first-run welcome window.
 - **Themed installer and mandatory updates:** every installer wizard page uses the NITRO TAC dark neon-emerald design; a newer GitHub Release opens a mandatory update window with full release notes and SHA-256 verification.
+- **Bundled background music:** an MP3 track shipped with the installer starts automatically when the app opens (not on `--tray`), loops quietly, and can be stopped/played or turned down from the sidebar and Health & Setup; the choice and volume are saved.
 
 > [!IMPORTANT]
 > Emulator `renderqualitylevel` / `contentscale`, clarity gear, or GameLoop's launch log are **never** treated as proof of HDR or 120 FPS inside PUBG. Verify in-game results in PUBG itself.
@@ -140,7 +141,7 @@ The gallery uses **existing project assets and real NITRO TAC 3.0 UI captures on
 | 6 | **Network** | Opt-in latency probes, DNS cache flush and adapter summary |
 | 7 | **Storage & Fast Import** | Verified game-resource backups and guarded fast import |
 | 8 | **PC Check & Readiness** | 13-point readiness scan, weighted score and report export |
-| 9 | **Settings & About (Guide)** | Language, tray, shortcuts, GameLoop path override, Quick Start Guide and Application updates |
+| 9 | **Settings & About (Guide)** | Language, tray, shortcuts, GameLoop path override, Quick Start Guide, Background music and Application updates |
 
 ### 1. Home (Dashboard)
 
@@ -290,7 +291,10 @@ The UI page title is **Health & Setup**. It provides:
 - App data folder shortcut.
 - Redesigned interactive **Quick Start Guide** window.
 - **Open GUIDE QUICK START** button to reopen the first-run onboarding window at any time.
+- **Background music** card — Stop/Play toggle plus **− / +** volume buttons (10% steps).
 - **Application updates** card — shows the installed version, explains the startup update check, and provides **Check for updates**.
+
+**Background music.** NITRO TAC bundles one MP3 track (`sound/PUBG-Mobile_-Main-Theme-_-PUBG-Mobile-Theme.mp3`, published to `Assets\Audio\pubg-theme.mp3` inside the payload) and plays it with WPF `MediaPlayer` without adding third-party libraries. When the app opens normally — including right after installation — playback starts automatically and loops. When `--tray` startup is used, playback stays silent until you press Play. The left sidebar has a compact **Music** card with **Stop/Play**, **−** (volume down), and **+** (volume up); Health & Setup has the same controls with a status line showing the current volume. Volume changes in 10% steps and is clamped to 0–100%. If the audio file is missing, the controls report it as unavailable and the rest of the app keeps working. Playback state and volume are stored as `musicPlaybackEnabled` and `musicVolume` in `%APPDATA%\NITRO_TAC\settings.json` (defaults: enabled, 45%).
 
 **GUIDE QUICK START (first run).** Shown before the main dashboard on the first normal launch (skipped by `--tray` startup). It welcomes the user, explains how to use NITRO TAC, lists ordered initial setup steps, states Windows/UAC/GameLoop requirements and permissions, and highlights warnings before applying settings. A header button switches the language live (**العربية / English**) and saves the choice to `settings.json`. **CONTINUE** enters the dashboard, **SKIP GUIDE** (or closing the window) also marks it complete, and completion is persisted as `quickStartGuideCompleted` in `%APPDATA%\NITRO_TAC\settings.json`.
 
@@ -407,9 +411,9 @@ flowchart LR
 
 ## Tests
 
-`tests/NitroTac.Tests` is a self-contained console test runner (no external test framework). The current runner reports **86 passed, 0 failed**.
+`tests/NitroTac.Tests` is a self-contained console test runner (no external test framework). The current runner reports **87 passed, 0 failed**.
 
-> The original README listed 79 checks. Later additions covered Ultimate Performance plan reuse/normalization (81 checks) and the updater (86 checks): tag/version parsing and comparison, GitHub release JSON parsing, installer/checksum selection, strict `SHA256SUMS.txt` parsing, and refusal of unverifiable releases before any network call. All original coverage is preserved below.
+> The original README listed 79 checks. Later additions covered Ultimate Performance plan reuse/normalization (81 checks), the updater (86 checks), and music volume settings (87 checks). The updater coverage includes tag/version parsing and comparison, GitHub release JSON parsing, installer/checksum selection, strict `SHA256SUMS.txt` parsing, and refusal of unverifiable releases before any network call; music coverage checks default playback, volume clamping, NaN/infinite fallback, and 10% up/down stepping. All original coverage is preserved below.
 
 <details>
 <summary><strong>Full test coverage</strong></summary>
@@ -465,6 +469,7 @@ flowchart LR
 - PUBG backup pointer containment.
 - Ultimate Performance plan reuse without duplication and duplicated-GUID normalization.
 - Updater: tag/version parsing, formats and comparisons; GitHub release parsing (installer/checksum selection, draft/prerelease rejection); mandatory update evaluation; strict `SHA256SUMS.txt` line parsing; refusal of releases without a verifiable installer before any network call.
+- Music settings: playback enabled by default, default volume, clamping of out-of-range/NaN/infinite values, and 10% volume stepping.
 
 </details>
 
@@ -488,17 +493,17 @@ dotnet run --project tests\NitroTac.Tests\NitroTac.Tests.csproj -c Release --no-
 # Publish self-contained Windows x64 payload
 dotnet publish src\NitroTac.App\NitroTac.App.csproj -c Release -r win-x64 --self-contained true -o staging\installer\NitroTac
 
-# Compile the Windows installer -> dist\NITRO_TAC_3.0.1_Setup.exe
+# Compile the Windows installer -> dist\NITRO_TAC_3.1.0_Setup.exe
 ISCC.exe installer\NITRO_TAC.iss
 ```
 
 Or simply double-click `build.bat`, which builds the solution, runs the console tests, republishes the self-contained payload, locates Inno Setup and compiles `installer\NITRO_TAC.iss`.
 
-**Installer:** `NITRO_TAC_3.0.1_Setup.exe` installs to the user-selected folder, creates Desktop and Start Menu shortcuts, registers a standard Windows uninstaller, and launches NITRO TAC elevated after an interactive setup. All wizard pages use the dark neon-emerald NITRO TAC theme (`WizardStyle=modern dark hidebevels includetitlebar`, custom background/side images and the app icon); **English** and **Arabic** setup languages are offered. Both installer and application request Administrator privileges through standard UAC (`requireAdministrator`); shortcuts therefore trigger the normal UAC prompt on later launches. The installer is not commercially code-signed, so Windows SmartScreen may show a warning.
+**Installer:** `NITRO_TAC_3.1.0_Setup.exe` installs to the user-selected folder, creates Desktop and Start Menu shortcuts, registers a standard Windows uninstaller, and launches NITRO TAC elevated after an interactive setup. All wizard pages use the dark neon-emerald NITRO TAC theme (`WizardStyle=modern dark hidebevels includetitlebar`, custom background/side images and the app icon); **English** and **Arabic** setup languages are offered. Both installer and application request Administrator privileges through standard UAC (`requireAdministrator`); shortcuts therefore trigger the normal UAC prompt on later launches. The installer is not commercially code-signed, so Windows SmartScreen may show a warning.
 
 **Release automation:** pushing a `v*` tag triggers `.github/workflows/release.yml`, which verifies the tag matches the `Version` in both `NitroTac.App` and `NitroTac.Core`, builds the app, builds and runs the console tests, publishes the self-contained `win-x64` payload, compiles `installer\NITRO_TAC.iss` with Inno Setup 7 (downloading the pinned official setup if it is not preinstalled), hashes the installer into `SHA256SUMS.txt`, requires `docs/release-notes/v$version.md`, and creates a GitHub Release with the installer, checksum file and detailed release notes.
 
-**Release notes:** detailed bilingual notes for each release live in `docs/release-notes/` (for example [`docs/release-notes/v3.0.1.md`](docs/release-notes/v3.0.1.md)). GitHub Releases uses the same file as its release body, and the in-app mandatory update window renders it for users.
+**Release notes:** detailed bilingual notes for each release live in `docs/release-notes/` (for example [`docs/release-notes/v3.1.0.md`](docs/release-notes/v3.1.0.md)). GitHub Releases uses the same file as its release body, and the in-app mandatory update window renders it for users.
 
 ---
 
@@ -520,8 +525,10 @@ Or simply double-click `build.bat`, which builds the solution, runs the console 
 | `src/NitroTac.Core/` | Models and services (`net8.0-windows`), including `UpdateService` for GitHub release checks and SHA-256 verified installer downloads |
 | `src/NitroTac.App/` | WPF shell, views, code-behind, `GuideQuickStartWindow`, `UpdateWindow`, `ReleaseNotesRenderer`, `ApplyUnifiedOptimizationAsync` pipeline and `app.manifest` (UAC `requireAdministrator`) |
 | `src/NitroTac.App/Assets/` | App icon, hero banner, sidebar artwork and bundled GL FINAL keymap (`com.tencent.ig.keymap.xml`) |
+| `src/NitroTac.App/Services/MusicPlayerService.cs` | WPF `MediaPlayer` wrapper for bundled background music (auto-play, loop, toggle, volume, graceful missing-file handling) |
+| `sound/` | Source MP3 linked into the payload as `Assets\Audio\pubg-theme.mp3` |
 | `tests/NitroTac.Tests/` | Self-contained console test runner |
-| `installer/NITRO_TAC.iss` | Inno Setup script that builds `dist\NITRO_TAC_3.0.1_Setup.exe` from the self-contained payload |
+| `installer/NITRO_TAC.iss` | Inno Setup script that builds `dist\NITRO_TAC_3.1.0_Setup.exe` from the self-contained payload |
 | `installer/assets/` | Branded wizard background and side artwork used by the installer |
 | `legacy-benchmark/` | Previous C++17 OpenGL GPU benchmark project, preserved untouched |
 | `docs/` | Project notes, release notes in `docs/release-notes/`, and README image assets in `docs/assets/` |

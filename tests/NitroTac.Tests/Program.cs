@@ -1997,6 +1997,22 @@ try
         var r3 = UpdateService.DownloadInstallerAsync(badName, Path.Combine(tempRoot, "upd3")).GetAwaiter().GetResult();
         Assert(!r3.Success && r3.Error.Contains("invalid", StringComparison.OrdinalIgnoreCase), "Non-EXE installer must fail: " + r3.Error);
     });
+
+    Check("MusicSettings clamps volume, steps by 10 percent and enables playback by default", () =>
+    {
+        var defaults = new AppSettings();
+        Assert(defaults.MusicPlaybackEnabled, "Music playback must default to enabled");
+        Assert(defaults.MusicVolume == MusicSettings.DefaultVolume, "Default music volume mismatch");
+        Assert(MusicSettings.ClampVolume(-0.5) == 0.0, "Negative volume must clamp to 0");
+        Assert(MusicSettings.ClampVolume(1.5) == 1.0, "Volume above 1 must clamp to 1");
+        Assert(MusicSettings.ClampVolume(double.NaN) == MusicSettings.DefaultVolume, "NaN volume must fall back to default");
+        Assert(MusicSettings.ClampVolume(double.PositiveInfinity) == MusicSettings.DefaultVolume, "Infinite volume must fall back to default");
+        Assert(MusicSettings.StepVolume(0.45, -1) == 0.35, "Volume down step mismatch");
+        Assert(MusicSettings.StepVolume(0.45, 1) == 0.55, "Volume up step mismatch");
+        Assert(MusicSettings.StepVolume(0.05, -1) == 0.0, "Volume down must clamp at 0");
+        Assert(MusicSettings.StepVolume(0.95, 1) == 1.0, "Volume up must clamp at 1");
+        Assert(MusicSettings.Percent(0.45) == 45 && MusicSettings.Percent(2.0) == 100, "Volume percent conversion mismatch");
+    });
 }
 finally
 {

@@ -24,5 +24,7 @@ public sealed class AppSettings
     public string LastProfileName { get; set; } = "Balanced 1080p · 90 FPS";
     public bool RestoreSessionOnStartupPrompt { get; set; } = true;
     public bool QuickStartGuideCompleted { get; set; }
+    public bool MusicPlaybackEnabled { get; set; } = true;
+    public double MusicVolume { get; set; } = MusicSettings.DefaultVolume;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

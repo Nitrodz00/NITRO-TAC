@@ -58,7 +58,8 @@ jobs:
           $required = @(
             "staging/installer/NitroTac/NitroTac.exe",
             "staging/installer/NitroTac/Assets/app-icon.ico",
-            "staging/installer/NitroTac/Assets/Keymaps/com.tencent.ig.keymap.xml"
+            "staging/installer/NitroTac/Assets/Keymaps/com.tencent.ig.keymap.xml",
+            "staging/installer/NitroTac/Assets/Audio/pubg-theme.mp3"
           )
           foreach ($path in $required) {
             if (-not (Test-Path $path)) { throw "Published payload is missing $path" }

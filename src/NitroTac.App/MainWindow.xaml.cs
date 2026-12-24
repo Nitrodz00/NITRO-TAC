@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using NitroTac.App.Views;
+using NitroTac.Core.Models;
 using NitroTac.Core.Services;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
@@ -257,6 +258,47 @@ public partial class MainWindow : Window
 
         UpdateGuardBadge(App.State.SessionGuard.IsRunning);
         UpdateInstallBadge();
+        RefreshMusicUi();
+    }
+
+    private void RefreshMusicUi()
+    {
+        var L = App.State.L;
+        var music = App.State.Music;
+        var pct = MusicSettings.Percent(music.Volume) + "%";
+        MusicSideLabel.Text = L.IsRtl ? "الموسيقى" : "Music";
+        MusicSideStatus.Text = music.TrackAvailable
+            ? (music.IsPlaying ? "▶ " : "■ ") + pct
+            : (L.IsRtl ? "غير متوفر" : "N/A");
+        MusicSideStatus.Foreground = (Brush)FindResource(music.IsPlaying ? "AccentBrightBrush" : "TextMutedBrush");
+        MusicToggleBtn.Content = music.IsEnabled
+            ? (L.IsRtl ? "إيقاف" : "Stop")
+            : (L.IsRtl ? "تشغيل" : "Play");
+        MusicToggleBtn.IsEnabled = music.TrackAvailable;
+        MusicVolDownBtn.ToolTip = L.IsRtl ? "خفض الصوت" : "Volume down";
+        MusicVolUpBtn.ToolTip = L.IsRtl ? "رفع الصوت" : "Volume up";
+    }
+
+    private void OnMusicToggle(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        state.Music.Toggle();
+        state.Settings.MusicPlaybackEnabled = state.Music.IsEnabled;
+        state.Store.Save("settings.json", state.Settings);
+        RefreshMusicUi();
+    }
+
+    private void OnMusicVolumeDown(object sender, RoutedEventArgs e) => ChangeMusicVolume(-1);
+
+    private void OnMusicVolumeUp(object sender, RoutedEventArgs e) => ChangeMusicVolume(1);
+
+    private void ChangeMusicVolume(int direction)
+    {
+        var state = App.State;
+        state.Music.StepVolume(direction);
+        state.Settings.MusicVolume = state.Music.Volume;
+        state.Store.Save("settings.json", state.Settings);
+        RefreshMusicUi();
     }
 
     private void UpdateGuardBadge(bool active)

@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using NitroTac.Core.Models;
 using NitroTac.Core.Services;
 
 namespace NitroTac.App.Views;
@@ -51,7 +52,11 @@ public partial class SettingsView : UserControl
             ? "تتحقق NITRO TAC من إصدارات GitHub عند التشغيل. عند توفر إصدار أحدث تُفتح نافذة تحديث إجبارية مع تفاصيل الإضافات."
             : "NITRO TAC checks GitHub Releases at startup. If a newer version exists, the mandatory update window opens with the full release notes.";
         CheckUpdateBtn.Content = isAr ? "التحقق من التحديثات" : "Check for updates";
-        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1)));
+        MusicTitle.Text = isAr ? "الموسيقى الخلفية" : "Background music";
+        MusicDesc.Text = isAr
+            ? "تبدأ الموسيقى المضمّنة تلقائياً مع تشغيل NITRO TAC. استخدم إيقاف/تشغيل وأزرار الصوت للتحكم بها، ويُحفظ اختيارك تلقائياً."
+            : "Bundled music starts automatically with NITRO TAC. Use Stop/Play and the volume buttons to control it; your choice is saved.";
+        var current = UpdateService.FormatVersion(UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 0)));
         VersionText.Text = isAr ? $"الإصدار المثبت: {current}" : $"Installed version: {current}";
         UpdateStatusText.Text = isAr ? "لم يتم التحقق بعد." : "Not checked yet.";
 
@@ -64,7 +69,50 @@ public partial class SettingsView : UserControl
         BlockAutoStartCheck.IsChecked = state.Settings.BlockGameLoopAutoStart;
         ShortcutsCheck.IsChecked = state.Settings.DesktopShortcutsEnabled;
         PathBox.Text = state.Settings.GameLoopInstallPathOverride ?? state.InstallInfo.RootPath ?? string.Empty;
+        RefreshMusicUi();
+        Loaded += (_, _) => RefreshMusicUi();
         _init = false;
+    }
+
+    private void RefreshMusicUi()
+    {
+        var state = App.State;
+        var isAr = state.L.IsRtl;
+        var music = state.Music;
+        var pct = MusicSettings.Percent(music.Volume) + "%";
+        MusicStateText.Text = !music.TrackAvailable
+            ? (isAr ? "ملف الموسيقى غير موجود." : "Music file is not available.")
+            : (music.IsPlaying
+                ? (isAr ? $"قيد التشغيل · مستوى الصوت {pct}" : $"Playing · volume {pct}")
+                : (isAr ? $"متوقفة · مستوى الصوت {pct}" : $"Stopped · volume {pct}"));
+        MusicToggleBtn.Content = music.IsEnabled
+            ? (isAr ? "إيقاف" : "Stop")
+            : (isAr ? "تشغيل" : "Play");
+        MusicToggleBtn.IsEnabled = music.TrackAvailable;
+        MusicVolDownBtn.ToolTip = isAr ? "خفض الصوت" : "Volume down";
+        MusicVolUpBtn.ToolTip = isAr ? "رفع الصوت" : "Volume up";
+    }
+
+    private void OnMusicToggle(object sender, RoutedEventArgs e)
+    {
+        var state = App.State;
+        state.Music.Toggle();
+        state.Settings.MusicPlaybackEnabled = state.Music.IsEnabled;
+        state.Store.Save("settings.json", state.Settings);
+        RefreshMusicUi();
+    }
+
+    private void OnMusicVolumeDown(object sender, RoutedEventArgs e) => ChangeMusicVolume(-1);
+
+    private void OnMusicVolumeUp(object sender, RoutedEventArgs e) => ChangeMusicVolume(1);
+
+    private void ChangeMusicVolume(int direction)
+    {
+        var state = App.State;
+        state.Music.StepVolume(direction);
+        state.Settings.MusicVolume = state.Music.Volume;
+        state.Store.Save("settings.json", state.Settings);
+        RefreshMusicUi();
     }
 
     private void OnLangChanged(object sender, SelectionChangedEventArgs e)
@@ -197,6 +245,8 @@ public partial class SettingsView : UserControl
         state.Settings.ChromeFriendlyMode = ChromeModeCheck.IsChecked == true;
         state.Settings.BlockGameLoopAutoStart = BlockAutoStartCheck.IsChecked == true;
         state.Settings.DesktopShortcutsEnabled = ShortcutsCheck.IsChecked == true;
+        state.Settings.MusicPlaybackEnabled = state.Music.IsEnabled;
+        state.Settings.MusicVolume = state.Music.Volume;
         var rawPath = PathBox.Text?.Trim();
         var usablePath = !string.IsNullOrWhiteSpace(rawPath) && GameLoopDetector.IsUsableOverride(rawPath);
         state.Settings.GameLoopInstallPathOverride = usablePath ? rawPath : null;
@@ -211,7 +261,7 @@ public partial class SettingsView : UserControl
         var isAr = state.L.IsRtl;
         CheckUpdateBtn.IsEnabled = false;
         UpdateStatusText.Text = isAr ? "جارٍ التحقق من GitHub Releases..." : "Checking GitHub Releases...";
-        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 0, 1));
+        var current = UpdateService.NormalizeVersion(typeof(App).Assembly.GetName().Version ?? new Version(3, 1, 0));
         var result = await UpdateService.CheckForUpdateAsync(current);
         if (!result.Success)
         {
