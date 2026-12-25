@@ -404,7 +404,7 @@
             <StackPanel>
                 <TextBlock x:Name="OverlayTitleText" Text="NITRO TAC Live HUD Overlay" Style="{StaticResource SectionTitleStyle}"/>
                 <CheckBox x:Name="OverlayCheck" Content="Show draggable live HUD overlay (CPU / RAM / Session Guard)" Checked="OnOverlayToggle" Unchecked="OnOverlayToggle"/>
-                <TextBlock Text="Overlay opacity %" Style="{StaticResource MutedLabelStyle}" Margin="0,10,0,4"/>
+                <TextBlock x:Name="OverlayOpacityLabel" Text="Overlay opacity %" Style="{StaticResource MutedLabelStyle}" Margin="0,10,0,4"/>
                 <Slider x:Name="OverlayOpacitySlider" Minimum="30" Maximum="100" Value="85" ValueChanged="OnOverlayOpacityChanged"/>
                 <TextBlock x:Name="OverlayOpacityValue" Text="85%" FontSize="12" Foreground="{StaticResource AccentBrightBrush}" Margin="0,2,0,8"/>
                 <TextBlock x:Name="OverlayScaleLabel" Text="Overlay size" Style="{StaticResource MutedLabelStyle}" Margin="0,0,0,4"/>

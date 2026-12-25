@@ -20,6 +20,11 @@
     <Color x:Key="SuccessColor">#00FF38</Color>
     <Color x:Key="WarningColor">#FFC400</Color>
     <Color x:Key="DangerColor">#FF5A6E</Color>
+    <Color x:Key="ScrollbarTrackColor">#071510</Color>
+    <Color x:Key="ScrollbarThumbColor">#145C3B</Color>
+    <Color x:Key="ScrollbarThumbHoverColor">#16A34A</Color>
+    <Color x:Key="ScrollbarThumbPressedColor">#00E676</Color>
+    <Color x:Key="ScrollbarBorderColor">#1F6A4A</Color>
 
     <SolidColorBrush x:Key="BgBrush" Color="{StaticResource BgColor}"/>
     <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}"/>
@@ -40,6 +45,11 @@
     <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}"/>
     <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}"/>
     <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}"/>
+    <SolidColorBrush x:Key="ScrollbarTrackBrush" Color="{StaticResource ScrollbarTrackColor}"/>
+    <SolidColorBrush x:Key="ScrollbarThumbBrush" Color="{StaticResource ScrollbarThumbColor}"/>
+    <SolidColorBrush x:Key="ScrollbarThumbHoverBrush" Color="{StaticResource ScrollbarThumbHoverColor}"/>
+    <SolidColorBrush x:Key="ScrollbarThumbPressedBrush" Color="{StaticResource ScrollbarThumbPressedColor}"/>
+    <SolidColorBrush x:Key="ScrollbarBorderBrush" Color="{StaticResource ScrollbarBorderColor}"/>
 
     <!-- Glassmorphism Card Gradient -->
     <LinearGradientBrush x:Key="GlassCardBrush" StartPoint="0,0" EndPoint="1,1">

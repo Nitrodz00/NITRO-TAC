@@ -27,7 +27,7 @@ public partial class SettingsView : UserControl
             ? "14 موضوعاً تفاعلياً تشرح كل شاشة وكل خيار وكل ملاحظة أمان."
             : "14 interactive topics covering every screen, option and safety note.";
         GuideBtn.Content = isAr ? "فتح الدليل التفاعلي (14 موضوعاً)" : "Open interactive guide (14 topics)";
-        QuickStartBtn.Content = isAr ? "فتح GUIDE QUICK START" : "Open GUIDE QUICK START";
+        QuickStartBtn.Content = isAr ? "تحديثات الإصدارات" : "VERSION UPDATES";
         ShortcutTitle.Text = isAr ? "اختصار اللعبة على سطح المكتب" : "Desktop game shortcut";
         ShortcutDesc.Text = isAr
             ? "ينشئ اختصار PUBG MOBILE على سطح المكتب يفتح اللعبة مباشرة بدون المرور بواجهة متجر GameLoop، وبأيقونة اللعبة الأصلية."
@@ -130,9 +130,9 @@ public partial class SettingsView : UserControl
         win.ShowDialog();
     }
 
-    private void OnOpenQuickStart(object sender, RoutedEventArgs e)
+    private void OnOpenVersionUpdates(object sender, RoutedEventArgs e)
     {
-        var win = new GuideQuickStartWindow
+        var win = new VersionUpdatesWindow
         {
             Owner = Window.GetWindow(this),
             WindowStartupLocation = WindowStartupLocation.CenterOwner

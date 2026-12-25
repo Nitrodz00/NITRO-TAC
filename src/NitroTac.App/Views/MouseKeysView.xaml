@@ -72,7 +72,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="WasdTitle" Text="Windows pointer speed" FontWeight="SemiBold" FontSize="14"/>
                         <Border Background="#0D3D35" CornerRadius="5" Padding="7,2" Margin="10,0,0,0">
-                            <TextBlock Text="FREE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TealBrush}"/>
+                            <TextBlock x:Name="FreeBadgeText" Text="FREE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TealBrush}"/>
                         </Border>
                     </StackPanel>
                     <TextBlock x:Name="WasdDesc" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,8"/>
