@@ -10,7 +10,8 @@ public sealed class VersionListItem : INotifyPropertyChanged
 {
     public VersionReleaseEntry Release { get; init; } = null!;
     public string Version => Release.Version;
-    public string DateText => Release.PublishedAt?.ToLocalTime().ToString("yyyy-MM-dd") ?? "Release date unavailable";
+    public string DateText => Release.PublishedAt?.ToLocalTime().ToString("yyyy-MM-dd") ??
+        (App.State.L.IsRtl ? "تاريخ الإصدار غير متوفر" : "Release date unavailable");
     public string StatusText => Release.IsCurrent
         ? (App.State.L.IsRtl ? "الحالي" : "CURRENT")
         : Release.IsLatest
@@ -76,30 +77,28 @@ public partial class VersionUpdatesWindow : Window
     private void ShowRelease(VersionReleaseEntry release)
     {
         var rtl = App.State.L.IsRtl;
+        var details = VersionUpdatesService.ParseDetails(release.Body, rtl);
+        var summary = VersionUpdatesService.ExtractSummary(release.Body, rtl);
         SelectedVersionText.Text = $"NITRO TAC {release.Version}";
         SelectedDateText.Text = release.PublishedAt.HasValue
             ? (rtl
                 ? $"تاريخ الإصدار: {release.PublishedAt.Value.ToLocalTime():yyyy-MM-dd}"
                 : $"Release date: {release.PublishedAt.Value.ToLocalTime():yyyy-MM-dd}")
             : (rtl ? "تاريخ الإصدار غير متوفر في بيانات GitHub." : "Release date is unavailable in GitHub data.");
-        SelectedSummaryText.Text = string.IsNullOrWhiteSpace(release.Summary)
-            ? (rtl
-                ? "لا يتوفر ملخص موثق لهذا الإصدار في Release Notes المنشورة."
-                : "No documented summary is available in the published release notes.")
-            : release.Summary;
+        SelectedSummaryCard.Visibility = string.IsNullOrWhiteSpace(summary) ? Visibility.Collapsed : Visibility.Visible;
+        SelectedSummaryText.Text = summary;
 
         CurrentBadge.Visibility = release.IsCurrent ? Visibility.Visible : Visibility.Collapsed;
         CurrentBadgeText.Text = rtl ? "الإصدار الحالي" : "CURRENT VERSION";
 
-        SetItems(NewFeaturesList, release.Details.NewFeatures);
-        SetItems(ImprovementsList, release.Details.Improvements);
-        SetItems(BugFixesList, release.Details.BugFixes);
-        SetItems(SecurityList, release.Details.Security);
-        SetItems(PerformanceList, release.Details.Performance);
+        SetItems(NewFeaturesCard, NewFeaturesList, details.NewFeatures);
+        SetItems(ImprovementsCard, ImprovementsList, details.Improvements);
+        SetItems(BugFixesCard, BugFixesList, details.BugFixes);
+        SetItems(SecurityCard, SecurityList, details.Security);
+        SetItems(PerformanceCard, PerformanceList, details.Performance);
 
-        var total = release.Details.NewFeatures.Count + release.Details.Improvements.Count +
-                    release.Details.BugFixes.Count + release.Details.Security.Count +
-                    release.Details.Performance.Count;
+        var total = details.NewFeatures.Count + details.Improvements.Count + details.BugFixes.Count +
+                    details.Security.Count + details.Performance.Count;
         MissingDetailsText.Text = total == 0
             ? (rtl
                 ? "لا تتوفر تفاصيل مجزأة موثقة لهذا الإصدار في قسم Release Notes المنشور."
@@ -107,16 +106,9 @@ public partial class VersionUpdatesWindow : Window
             : string.Empty;
     }
 
-    private static void SetItems(ItemsControl control, IReadOnlyList<string> items)
+    private static void SetItems(Border card, ItemsControl control, IReadOnlyList<string> items)
     {
-        if (items.Count == 0)
-        {
-            var missing = App.State.L.IsRtl
-                ? "لا توجد تفاصيل موثقة في هذه الفئة."
-                : "No details documented in this category.";
-            control.ItemsSource = new[] { missing };
-            return;
-        }
+        card.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         control.ItemsSource = items;
     }
 
@@ -124,12 +116,18 @@ public partial class VersionUpdatesWindow : Window
     {
         var rtl = App.State.L.IsRtl;
         FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        CurrentBadge.HorizontalAlignment = rtl ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         Title = rtl ? "NITRO TAC — تحديثات الإصدارات" : "NITRO TAC — VERSION UPDATES";
         TitleText.Text = rtl ? "تحديثات الإصدارات" : "VERSION UPDATES";
         SubText.Text = rtl
             ? "سجل الإصدارات وتفاصيل التحديثات الموثقة"
             : "Release history and verified update details";
         HistoryTitle.Text = rtl ? "سجل الإصدارات" : "VERSION HISTORY";
+        NewFeaturesTitle.Text = rtl ? "ميزات جديدة" : "NEW FEATURES";
+        ImprovementsTitle.Text = rtl ? "تحسينات" : "IMPROVEMENTS";
+        BugFixesTitle.Text = rtl ? "إصلاحات الأخطاء" : "BUG FIXES";
+        SecurityTitle.Text = rtl ? "الأمان" : "SECURITY";
+        PerformanceTitle.Text = rtl ? "الأداء" : "PERFORMANCE";
         LangBtn.Content = rtl ? "English" : "العربية";
     }
 
@@ -141,9 +139,10 @@ public partial class VersionUpdatesWindow : Window
         ApplyLanguage();
         if (_releases.Count > 0)
         {
+            var selectedTag = (VersionsList.SelectedItem as VersionListItem)?.Release.Tag;
             var items = _releases.Select(r => new VersionListItem { Release = r }).ToList();
             VersionsList.ItemsSource = items;
-            VersionsList.SelectedIndex = 0;
+            VersionsList.SelectedItem = items.FirstOrDefault(item => item.Release.Tag == selectedTag) ?? items[0];
         }
     }
 

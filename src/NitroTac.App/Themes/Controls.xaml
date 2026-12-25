@@ -545,6 +545,127 @@
         </Setter>
     </Style>
 
+    <Style x:Key="NitroSliderThumbStyle" TargetType="Thumb">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Background" Value="{StaticResource ScrollbarThumbBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource ScrollbarBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Border x:Name="ThumbBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="7"
+                            SnapsToDevicePixels="True"/>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ThumbBorder" Property="Background" Value="{StaticResource ScrollbarThumbHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="ThumbBorder" Property="Background" Value="{StaticResource ScrollbarThumbPressedBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ThumbBorder" Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="NitroSliderHorizontalRepeatButtonStyle" TargetType="RepeatButton">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border Background="{TemplateBinding Background}" Height="4"
+                            VerticalAlignment="Center" CornerRadius="2"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="NitroSliderVerticalRepeatButtonStyle" TargetType="RepeatButton">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border Background="{TemplateBinding Background}" Width="4"
+                            HorizontalAlignment="Center" CornerRadius="2"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <ControlTemplate x:Key="NitroHorizontalSliderTemplate" TargetType="Slider">
+        <Grid SnapsToDevicePixels="True">
+            <Border Background="{StaticResource ScrollbarTrackBrush}" Height="4"
+                    VerticalAlignment="Center" CornerRadius="2"/>
+            <Track x:Name="PART_Track"
+                   IsDirectionReversed="{TemplateBinding IsDirectionReversed}"
+                   Margin="7,0">
+                <Track.DecreaseRepeatButton>
+                    <RepeatButton Background="{StaticResource AccentBrush}"
+                                  Style="{StaticResource NitroSliderHorizontalRepeatButtonStyle}"
+                                  Command="Slider.DecreaseLarge"/>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                    <Thumb Style="{StaticResource NitroSliderThumbStyle}"/>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                    <RepeatButton Background="{StaticResource ScrollbarTrackBrush}"
+                                  Style="{StaticResource NitroSliderHorizontalRepeatButtonStyle}"
+                                  Command="Slider.IncreaseLarge"/>
+                </Track.IncreaseRepeatButton>
+            </Track>
+        </Grid>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="NitroVerticalSliderTemplate" TargetType="Slider">
+        <Grid SnapsToDevicePixels="True">
+            <Border Background="{StaticResource ScrollbarTrackBrush}" Width="4"
+                    HorizontalAlignment="Center" CornerRadius="2"/>
+            <Track x:Name="PART_Track"
+                   IsDirectionReversed="{TemplateBinding IsDirectionReversed}"
+                   Margin="0,7">
+                <Track.DecreaseRepeatButton>
+                    <RepeatButton Background="{StaticResource AccentBrush}"
+                                  Style="{StaticResource NitroSliderVerticalRepeatButtonStyle}"
+                                  Command="Slider.DecreaseLarge"/>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                    <Thumb Style="{StaticResource NitroSliderThumbStyle}"/>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                    <RepeatButton Background="{StaticResource ScrollbarTrackBrush}"
+                                  Style="{StaticResource NitroSliderVerticalRepeatButtonStyle}"
+                                  Command="Slider.IncreaseLarge"/>
+                </Track.IncreaseRepeatButton>
+            </Track>
+        </Grid>
+    </ControlTemplate>
+
+    <Style TargetType="Slider">
+        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="MinWidth" Value="22"/>
+        <Setter Property="Template" Value="{StaticResource NitroHorizontalSliderTemplate}"/>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Vertical">
+                <Setter Property="Template" Value="{StaticResource NitroVerticalSliderTemplate}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style TargetType="ProgressBar">
         <Setter Property="Background" Value="#040A0A"/>
         <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>

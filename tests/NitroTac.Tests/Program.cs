@@ -3032,11 +3032,93 @@ No security changes documented.
         var details = VersionUpdatesService.ParseDetails(body);
         Assert(details.NewFeatures.Count == 2, "What's New bullets must parse into New Features");
         Assert(details.BugFixes.Count == 1, "Bug Fixes bullets must parse correctly");
-        Assert(details.Security.Count == 1, "Documented security text must not be omitted");
+        Assert(details.Security.Count == 0, "A no-change notice must not appear as a security update");
         Assert(details.Improvements.Count == 0 && details.Performance.Count == 0,
             "Unmentioned improvements/performance must remain unpopulated");
         Assert(VersionUpdatesService.ParseDetails("").NewFeatures.Count == 0,
             "Missing release notes must not invent features");
+        Assert(!VersionUpdatesService.HasDocumentedContent("## Security\n\nNo security changes documented."),
+            "Releases containing only no-change notices must be omitted from history");
+    });
+
+    Check("VersionUpdatesService selects Arabic and English release notes independently", () =>
+    {
+        var body = """
+# NITRO TAC 3.3.42
+
+## العربية
+
+### الملخص
+
+ملخص عربي موثق.
+
+### ما الجديد في هذا التحديث؟
+
+- ميزة عربية موثقة.
+
+### إصلاحات الأخطاء
+
+- إصلاح عربي موثق.
+
+## English
+
+### Summary
+
+Documented English summary.
+
+### What's new in this release?
+
+- Documented English feature.
+
+### Bug Fixes
+
+- Documented English fix.
+""";
+        var arabic = VersionUpdatesService.ParseDetails(body, isRtl: true);
+        var english = VersionUpdatesService.ParseDetails(body, isRtl: false);
+        Assert(arabic.NewFeatures.SequenceEqual(new[] { "ميزة عربية موثقة." }),
+            "Arabic feature details must be selected for Arabic UI");
+        Assert(arabic.BugFixes.SequenceEqual(new[] { "إصلاح عربي موثق." }),
+            "Arabic fix details must be selected for Arabic UI");
+        Assert(english.NewFeatures.SequenceEqual(new[] { "Documented English feature." }),
+            "English feature details must be selected for English UI");
+        Assert(english.BugFixes.SequenceEqual(new[] { "Documented English fix." }),
+            "English fix details must be selected for English UI");
+        Assert(VersionUpdatesService.ExtractSummary(body, isRtl: true) == "ملخص عربي موثق.",
+            "Arabic summary must be selected for Arabic UI");
+        Assert(VersionUpdatesService.ExtractSummary(body, isRtl: false) == "Documented English summary.",
+            "English summary must be selected for English UI");
+        Assert(VersionUpdatesService.HasDocumentedContent(body),
+            "A release with documented bilingual details must remain in history");
+    });
+
+    Check("Published-version release notes contain useful explanations in both languages", () =>
+    {
+        var root = new DirectoryInfo(Environment.CurrentDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "NITRO_TAC.slnx")))
+            root = root.Parent;
+        Assert(root != null, "Repository root could not be located for release-note checks");
+
+        var versions = new[]
+        {
+            "v3.3.42.md", "v3.3.41.md", "v3.3.3.md", "v3.3.2.md", "v3.3.1.md",
+            "v3.3.0.md", "v3.2.0.md", "v3.1.3.md", "v3.1.2.md"
+        };
+        foreach (var version in versions)
+        {
+            var path = Path.Combine(root!.FullName, "docs", "release-notes", version);
+            Assert(File.Exists(path), $"Release notes are missing for {version}");
+            var body = File.ReadAllText(path);
+            foreach (var isRtl in new[] { false, true })
+            {
+                var summary = VersionUpdatesService.ExtractSummary(body, isRtl);
+                var details = VersionUpdatesService.ParseDetails(body, isRtl);
+                var count = details.NewFeatures.Count + details.Improvements.Count +
+                            details.BugFixes.Count + details.Security.Count + details.Performance.Count;
+                Assert(!string.IsNullOrWhiteSpace(summary) || count > 0,
+                    $"{version} must explain its changes in {(isRtl ? "Arabic" : "English")}");
+            }
+        }
     });
 }
 finally

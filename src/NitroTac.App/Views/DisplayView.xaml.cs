@@ -137,6 +137,7 @@ public partial class DisplayView : UserControl
 
         OverlayTitleText.Text = L["Display.OverlayTitle"];
         OverlayCheck.Content = L["Display.OverlayToggle"];
+        OverlayOpacityLabel.Text = L["Display.OverlayOpacity"];
         OverlayScaleLabel.Text = L["Display.OverlaySize"];
         OverlayNoteText.Text = L["Display.OverlayNote"];
 
@@ -667,9 +668,19 @@ public partial class DisplayView : UserControl
             ? $"{d.Manufacturer} {d.Model}"
             : $"{d.Manufacturer} {d.Model} · {d.Chipset}";
         if (d.PhysicalCpuCores > 0 || d.PhysicalRamMb > 0)
-            specs += $" · {d.PhysicalCpuCores} cores / {(d.PhysicalRamMb >= 1024 ? $"{d.PhysicalRamMb / 1024} GB" : $"{d.PhysicalRamMb} MB")}";
-        var host = $"{Environment.ProcessorCount} logical cores / {hostGb:F1} GB RAM";
-        AllocationDeviceText.Text = (L.IsRtl ? "الجهاز: " : "Device: ") + specs + (L.IsRtl ? " · المضيف: " : " · Host: ") + host;
+        {
+            var physicalMemory = d.PhysicalRamMb >= 1024
+                ? $"{d.PhysicalRamMb / 1024} GB"
+                : $"{d.PhysicalRamMb} MB";
+            specs += L.IsRtl
+                ? $" · {d.PhysicalCpuCores} أنوية · {physicalMemory} ذاكرة"
+                : $" · {d.PhysicalCpuCores} cores / {physicalMemory}";
+        }
+        var host = L.IsRtl
+            ? $"{Environment.ProcessorCount} أنوية منطقية / {hostGb:F1} GB ذاكرة"
+            : $"{Environment.ProcessorCount} logical cores / {hostGb:F1} GB RAM";
+        AllocationDeviceText.Text = (L.IsRtl ? "الجهاز: " : "Device: ") + specs +
+                                    (L.IsRtl ? " · المضيف: " : " · Host: ") + host;
     }
 
     private void OnSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
