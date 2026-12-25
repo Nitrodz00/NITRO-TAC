@@ -25,6 +25,8 @@ public partial class MainWindow : Window
         _trayBoost,
         _trayExit;
     private readonly Dictionary<string, UserControl> _viewCache = new();
+    private readonly List<(System.Windows.Shapes.Ellipse Flake, double Vx, double Vy)> _snowflakes = new();
+    private bool _snowEnabled;
 
     public MainWindow()
     {
@@ -44,6 +46,7 @@ public partial class MainWindow : Window
         UpdateInstallBadge();
         Navigate("home");
         StartScanLineAnimations();
+        InitSnow();
 
         Loaded += (_, _) => CheckPendingSessionRecovery();
         SourceInitialized += (_, _) =>
@@ -686,5 +689,60 @@ public partial class MainWindow : Window
         };
         ViewHost.BeginAnimation(OpacityProperty, fade);
         ViewSlideTransform.BeginAnimation(TranslateTransform.YProperty, slide);
+    }
+
+    private void InitSnow()
+    {
+        _snowEnabled = true;
+        var rand = new Random();
+        for (int i = 0; i < 60; i++)
+        {
+            var flake = new System.Windows.Shapes.Ellipse
+            {
+                Width = rand.Next(2, 6),
+                Height = rand.Next(2, 6),
+                Fill = Brushes.White,
+                Opacity = rand.NextDouble() * 0.5 + 0.3
+            };
+            SnowCanvas.Children.Add(flake);
+            _snowflakes.Add((flake,
+                (rand.NextDouble() - 0.5) * 0.4,
+                rand.NextDouble() * 1.5 + 0.4));
+        }
+        CompositionTarget.Rendering += OnSnowRendering;
+        RandomizeSnowPositions();
+    }
+
+    private void RandomizeSnowPositions()
+    {
+        var rand = new Random();
+        var w = SnowCanvas.ActualWidth > 0 ? SnowCanvas.ActualWidth : ActualWidth;
+        var h = SnowCanvas.ActualHeight > 0 ? SnowCanvas.ActualHeight : ActualHeight;
+        for (int i = 0; i < _snowflakes.Count; i++)
+        {
+            var (flake, vx, vy) = _snowflakes[i];
+            Canvas.SetLeft(flake, rand.NextDouble() * w);
+            Canvas.SetTop(flake, rand.NextDouble() * h);
+            _snowflakes[i] = (flake, vx, vy);
+        }
+    }
+
+    private void OnSnowRendering(object? sender, EventArgs e)
+    {
+        if (!_snowEnabled) return;
+        var w = SnowCanvas.ActualWidth > 0 ? SnowCanvas.ActualWidth : ActualWidth;
+        var h = SnowCanvas.ActualHeight > 0 ? SnowCanvas.ActualHeight : ActualHeight;
+        for (int i = 0; i < _snowflakes.Count; i++)
+        {
+            var (flake, vx, vy) = _snowflakes[i];
+            var x = Canvas.GetLeft(flake) + vx;
+            var y = Canvas.GetTop(flake) + vy;
+            if (y > h) y = -flake.Height;
+            if (x < 0) x = w;
+            if (x > w) x = 0;
+            Canvas.SetLeft(flake, x);
+            Canvas.SetTop(flake, y);
+            _snowflakes[i] = (flake, vx, vy);
+        }
     }
 }

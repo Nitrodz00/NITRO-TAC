@@ -264,6 +264,8 @@
                     </UniformGrid>
                 </Grid>
             </Border>
+            <!-- Snow falling overlay -->
+            <Canvas x:Name="SnowCanvas" Grid.RowSpan="3" Grid.ColumnSpan="2" Panel.ZIndex="10000" IsHitTestVisible="False"/>
         </Grid>
     </Border>
 </Window>
