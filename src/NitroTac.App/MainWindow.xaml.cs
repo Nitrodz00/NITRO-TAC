@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, UserControl> _viewCache = new();
     private readonly List<(System.Windows.Shapes.Ellipse Flake, double Vx, double Vy)> _snowflakes = new();
     private bool _snowEnabled;
+    private bool _snowPositioned;
 
     public MainWindow()
     {
@@ -48,7 +49,16 @@ public partial class MainWindow : Window
         StartScanLineAnimations();
         InitSnow();
 
-        Loaded += (_, _) => CheckPendingSessionRecovery();
+        Loaded += (_, _) =>
+        {
+            CheckPendingSessionRecovery();
+            RandomizeSnowPositions();
+        };
+        Closed += (_, _) =>
+        {
+            _snowEnabled = false;
+            CompositionTarget.Rendering -= OnSnowRendering;
+        };
         SourceInitialized += (_, _) =>
         {
             var source = (HwndSource)PresentationSource.FromVisual(this)!;
@@ -715,16 +725,18 @@ public partial class MainWindow : Window
 
     private void RandomizeSnowPositions()
     {
+        var w = SnowCanvas.ActualWidth;
+        var h = SnowCanvas.ActualHeight;
+        if (w <= 0 || h <= 0) return;
         var rand = new Random();
-        var w = SnowCanvas.ActualWidth > 0 ? SnowCanvas.ActualWidth : ActualWidth;
-        var h = SnowCanvas.ActualHeight > 0 ? SnowCanvas.ActualHeight : ActualHeight;
         for (int i = 0; i < _snowflakes.Count; i++)
         {
             var (flake, vx, vy) = _snowflakes[i];
-            Canvas.SetLeft(flake, rand.NextDouble() * w);
-            Canvas.SetTop(flake, rand.NextDouble() * h);
+            Canvas.SetLeft(flake, rand.NextDouble() * Math.Max(0, w - flake.Width));
+            Canvas.SetTop(flake, rand.NextDouble() * Math.Max(0, h - flake.Height));
             _snowflakes[i] = (flake, vx, vy);
         }
+        _snowPositioned = true;
     }
 
     private void OnSnowRendering(object? sender, EventArgs e)
@@ -732,12 +744,19 @@ public partial class MainWindow : Window
         if (!_snowEnabled) return;
         var w = SnowCanvas.ActualWidth > 0 ? SnowCanvas.ActualWidth : ActualWidth;
         var h = SnowCanvas.ActualHeight > 0 ? SnowCanvas.ActualHeight : ActualHeight;
+        if (w <= 0 || h <= 0) return;
+        if (!_snowPositioned) RandomizeSnowPositions();
+        var rand = Random.Shared;
         for (int i = 0; i < _snowflakes.Count; i++)
         {
             var (flake, vx, vy) = _snowflakes[i];
             var x = Canvas.GetLeft(flake) + vx;
             var y = Canvas.GetTop(flake) + vy;
-            if (y > h) y = -flake.Height;
+            if (y > h)
+            {
+                y = -flake.Height;
+                x = rand.NextDouble() * Math.Max(0, w - flake.Width);
+            }
             if (x < 0) x = w;
             if (x > w) x = 0;
             Canvas.SetLeft(flake, x);
