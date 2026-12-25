@@ -3006,6 +3006,38 @@ END;";
         foreach (var expected in new[] { 5555, 21503, 21505, 21507 })
             Assert(ports.Contains(expected), $"Verified/legacy port {expected} must remain in the candidate set");
     });
+
+    Check("VersionUpdatesService parses documented release categories without inventing details", () =>
+    {
+        var body = """
+# NITRO TAC 3.3.42
+
+## Summary
+
+Version 3.3.42 updates the scrollbar theme and adds the Version Updates page.
+
+## What's New
+
+- Added centralized scrollbar styles.
+- Added the Version Updates window.
+
+## Bug Fixes
+
+- Fixed a binding issue in a release-history card.
+
+## Security
+
+No security changes documented.
+""";
+        var details = VersionUpdatesService.ParseDetails(body);
+        Assert(details.NewFeatures.Count == 2, "What's New bullets must parse into New Features");
+        Assert(details.BugFixes.Count == 1, "Bug Fixes bullets must parse correctly");
+        Assert(details.Security.Count == 1, "Documented security text must not be omitted");
+        Assert(details.Improvements.Count == 0 && details.Performance.Count == 0,
+            "Unmentioned improvements/performance must remain unpopulated");
+        Assert(VersionUpdatesService.ParseDetails("").NewFeatures.Count == 0,
+            "Missing release notes must not invent features");
+    });
 }
 finally
 {
