@@ -7,7 +7,7 @@
 ## Download
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.0/NITRO_TAC_4.0.0_Setup.exe"><strong>Download NITRO TAC 4.0.0 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.1/NITRO_TAC_4.0.1_Setup.exe"><strong>Download NITRO TAC 4.0.1 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release, incremental patches and release notes</a>
 </p>
@@ -16,7 +16,7 @@ This repository hosts the **official public downloads and automatic updates** fo
 
 ## Install
 
-1. Download `NITRO_TAC_4.0.0_Setup.exe`.
+1. Download `NITRO_TAC_4.0.1_Setup.exe`.
 2. Right-click the installer and choose **Run as Administrator**.
 3. If Windows SmartScreen warns (the installer is not commercially code-signed yet), choose **More info → Run anyway**.
 4. Complete the wizard and launch **NITRO TAC** from the desktop shortcut.
