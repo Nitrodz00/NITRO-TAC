@@ -1,0 +1,58 @@
+NITRO TAC — Proprietary Software License
+
+Copyright (c) 2026 Nitrodz00. All rights reserved.
+
+This repository and its contents, including source code, object code, build
+scripts, assets, documentation, designs, names and logos (the "Software"), are
+the proprietary property of Nitrodz00.
+
+1. Ownership
+   The Software is owned exclusively by Nitrodz00 and is protected by copyright
+   and other applicable laws. No ownership or title is transferred to you.
+
+2. Not open source
+   The Software is not open source. Public visibility of this repository or the
+   public availability of official downloads does not grant any license or right
+   to use the source code except as expressly permitted in this document.
+
+3. Limited permission to download and use
+   You may download and use unmodified official release installers or binaries
+   for your own personal, non-commercial use, provided that you keep all
+   copyright and proprietary notices intact.
+
+4. Restrictions
+   Without prior written permission from Nitrodz00, you may not:
+   - copy, modify, adapt, translate, merge or create derivative works of the
+     Software;
+   - publish, distribute, redistribute, sublicense, sell, rent, lease, lend or
+     otherwise make the Software or any derivative work available to others;
+   - decompile, disassemble, reverse engineer or attempt to extract the source
+     code of the Software;
+   - remove, alter or obscure any copyright, trademark or proprietary notice;
+   - use the Software or its source code for commercial purposes.
+
+5. Future paid versions
+   Nitrodz00 may introduce paid versions, subscriptions, licenses or commercial
+   terms for current or future versions at any time. The current release is
+   provided free of charge, but no right to free access to future versions is
+   granted.
+
+6. Third-party components
+   Third-party libraries, tools or assets remain subject to their own respective
+   licenses and terms.
+
+7. Termination
+   This limited permission terminates automatically if you violate these terms.
+   Upon termination you must stop using the Software and delete all copies in
+   your possession or control.
+
+8. No warranty and limitation of liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+For permission requests, contact the repository owner through GitHub.
