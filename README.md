@@ -7,23 +7,23 @@
 ## Download
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.2/NITRO_TAC_4.0.2_Setup.exe"><strong>Download NITRO TAC 4.0.2 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.3/NITRO_TAC_4.0.3_Setup.exe"><strong>Download NITRO TAC 4.0.3 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release, incremental patches and release notes</a>
 </p>
 
 This repository hosts the **official public downloads and automatic updates** for NITRO TAC. The source code is private and proprietary.
 
-## What's new in 4.0.2
+## What's new in 4.0.3
 
-- **Report & Support:** a dedicated sidebar page sends sanitized reports directly to the developer through a secure Cloudflare Worker relay, with copy and local-save options.
-- **Optional screenshot:** select an image or capture the screen, then preview, copy or save it locally — never uploaded automatically.
-- **Bilingual quick replies:** categorized Arabic/English templates stored locally.
-- **Winter Mode fixes:** snow caps now follow page transitions correctly.
+- **Screenshot upload with reports:** attach or capture an image on the **Report & Support** page. When **Include screenshot in the public issue** is checked (checked by default once an image is attached), the app converts it to PNG and uploads it with the report.
+- **Screenshot embedded in the GitHub issue:** the Cloudflare Worker relay validates the image (PNG, JPEG or GIF up to 8 MB), stores it in Workers KV, and embeds it inside the public issue so the developer sees the report as text and image together.
+- **Full user control and clear privacy:** uncheck the option to keep the screenshot local-only without uploading; the page warns that issues and included screenshots are public, and success or warning text reflects whether upload was actually confirmed.
+- **Everything from 4.0.2 remains:** direct Report & Support delivery, bilingual quick replies, diagnostics-free reports and Winter Mode fixes. Incremental updates are available from 4.0.0, 4.0.1 and 4.0.2.
 
 ## Install
 
-1. Download `NITRO_TAC_4.0.2_Setup.exe`.
+1. Download `NITRO_TAC_4.0.3_Setup.exe`.
 2. Right-click the installer and choose **Run as Administrator**.
 3. If Windows SmartScreen warns (the installer is not commercially code-signed yet), choose **More info → Run anyway**.
 4. Complete the wizard and launch **NITRO TAC** from the desktop shortcut.
