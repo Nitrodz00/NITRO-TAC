@@ -11,15 +11,11 @@ permissions:
   id-token: write
 
 jobs:
-  ping:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo ok
   deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: windows-latest
+    runs-on: [self-hosted, pages-runner]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
