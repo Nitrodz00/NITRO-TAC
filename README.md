@@ -7,23 +7,25 @@
 ## Download
 
 <p align="center">
-  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.4/NITRO_TAC_4.0.4_Setup.exe"><strong>Download NITRO TAC 4.0.4 for Windows x64 (Setup.exe)</strong></a>
+  <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/download/v4.0.5/NITRO_TAC_4.0.5_Setup.exe"><strong>Download NITRO TAC 4.0.5 for Windows x64 (Setup.exe)</strong></a>
   <br>
   <a href="https://github.com/Nitrodz00/NITRO-TAC/releases/latest">Latest release, incremental patches and release notes</a>
 </p>
 
 This repository hosts the **official public downloads and automatic updates** for NITRO TAC. The source code is private and proprietary.
 
-## What's new in 4.0.4
+## What's new in 4.0.5
 
-- **Redesigned mandatory update window:** a structured dark layout with an organized summary, update type, package, size and date, plus feature, improvement, bug-fix and verification/security cards, a progress bar and full Arabic/English RTL/LTR support.
-- **Clean Reinstall page:** a new item under **Report & Support** that performs a read-only scan of the GameLoop install folder and game data, Tencent temporary traces, registry entries, services, firewall rules, scheduled tasks, shortcuts and running processes.
-- **Explicit confirmation and honest removal:** select targets, type `REMOVE GAMELOOP`, acknowledge data loss and confirm the final prompt before deletion starts. Locked files are scheduled for deletion on reboot through Windows, and the report shows results and leftovers with a rescan option. NITRO TAC profiles, backups and unrelated folders stay outside scope.
-- **Everything from 4.0.3 remains:** direct Report & Support delivery with optional screenshot upload, bilingual quick replies, diagnostics-free reports and Winter Mode fixes. Incremental updates are available from 4.0.1, 4.0.2 and 4.0.3.
+- **PUBG in-game settings without ADB:** when GameLoop is fully closed, PUBG save files (`Active.sav` and `SettingConfig_Slot.sav`) are patched offline inside `Image\data.vhd`, with backup and restore, so applying settings works even when GameLoop 7 / Android 13 blocks unrooted ADB access to app-private saves.
+- **Official GameLoop keymaps:** bundled official 2K, 1080P and 720P layouts are selected automatically for 16:9 profiles by screen height, and imports, applies and restores now target the live keymap mode (`44484`) instead of the legacy mode 5.
+- **Device allocation protection:** validation now uses physical CPU cores and currently available RAM, warning when the VM uses all physical cores or leaves too little free memory.
+- **More robust Session Guard:** per-item restore state, pointer-precision-only mouse restore, already-off settings are not journaled, a retry limit, stale journals can be closed without restoring, and the startup restore prompt honors its setting.
+- **Honest ADB pre-check and standby purge default:** a clear diagnosis replaces the raw `Permission denied` error and explains when GameLoop must be closed; standby memory purge before launch is now off by default.
+- **Everything from 4.0.4 remains:** the redesigned mandatory update window, the Clean Reinstall page and all earlier features. Incremental updates are available from 4.0.1, 4.0.2, 4.0.3 and 4.0.4.
 
 ## Install
 
-1. Download `NITRO_TAC_4.0.4_Setup.exe`.
+1. Download `NITRO_TAC_4.0.5_Setup.exe`.
 2. Right-click the installer and choose **Run as Administrator**.
 3. If Windows SmartScreen warns (the installer is not commercially code-signed yet), choose **More info → Run anyway**.
 4. Complete the wizard and launch **NITRO TAC** from the desktop shortcut.
